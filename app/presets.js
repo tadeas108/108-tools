@@ -64,7 +64,7 @@ DM.presets = api => {
     const m = api.get().mode, had = mine.some(p => p.mode === m && p.name === name); add({ mode: m, name, v: now() }); const ok = store(); $('preset-name').value = ''; draw();
     say(ok ? `${had ? 'Updated' : 'Saved'} “${name} (${TAG[m]})”.` : 'Saved until you close the page. This browser blocks storage.');
   };
-  $('preset-out').onclick = async () => { try { await DM.download('depth-map-presets.json', new Blob([JSON.stringify({ app: 'depth-map', presets: mine }, null, 1)], { type: 'application/json' })); } catch (e) { if (e.name !== 'AbortError') say(e.message); } };
+  $('preset-out').onclick = async () => { try { await DM.download('108-tools-presets.json', new Blob([JSON.stringify({ app: 'depth-map', presets: mine }, null, 1)], { type: 'application/json' })); } catch (e) { if (e.name !== 'AbortError') say(e.message); } };
   $('preset-in').onclick = () => $('preset-file').click();
   $('preset-file').onchange = async e => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return; let list = [];
