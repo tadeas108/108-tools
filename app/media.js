@@ -76,13 +76,13 @@ DM.analyse = async (clip, a, b, base, signal, progress) => {
 const store = { keep: (...x) => store.clip.keep(...x) };
 DM.analyseInto = (clip, ...rest) => { store.clip = clip; clip.depths = []; clip.cache.clear(); return DM.analyse(clip, ...rest); };
 
-DM.hasRuler = s => s.mode === 'depth' && s.wave && s.waveStyle === 'scan' && s.ruler;
+DM.hasRuler = s => s.ruler && ['scan', 'move'].includes(DM.style(s));
 DM.isGrey = s => s.mode === 'depth' && s.palette === 'grey' && !(s.wave && s.waveOver) && !DM.hasRuler(s);
 
 /** Photo -> animation: whole number of waves, so the clip loops without a jump. */
 async function* loop(o) {
   const n = Math.round(o.length * 30), turns = o.settings.waveSpeed ? Math.max(1, Math.round(o.settings.waveSpeed * o.length)) : 0;
-  for (let k = 0; k < n; k++) yield [k, null, k / n * turns];
+  for (let k = 0; k < n; k++) yield [k, null, o.settings.timing === 'once' ? k / (n - 1) : k / n * turns];
 }
 
 /** o: {clip, a, b, W, H, format, quality, audio, settings, range:[lo,hi]} -> {name, size} or null if cancelled in the dialog */
@@ -106,7 +106,7 @@ DM.export = async (o, signal, progress) => {
       return { name: save.name, size };
     }
     const parts = [], count = moving ? Math.round(o.length * 30) : b - a + 1, t0 = clip.frames[a].t; let done = 0;
-    const phaseAt = i => (clip.frames[i].t - t0) * s.waveSpeed, frames = moving ? loop(o) : clip.samples(a, b);
+    const phaseAt = i => DM.phase(s, clip.frames[i].t - t0, clip.frames[b].t - t0 || 1), frames = moving ? loop(o) : clip.samples(a, b);
     if (moving) { await clip.still(0, c); r.frame(c); }
     if (format === 'zip') {
       zip = new DM.Zip(async x => { size += x.length; if (save.stream) await save.stream.write(x); else parts.push(new Blob([x])); });

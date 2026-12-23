@@ -3,15 +3,17 @@
   const $ = id => document.getElementById(id), root = document.body, view = $('view');
   const DEF = { mode: 'depth', palette: 'grey', near: 100, far: 0, gamma: 1, invert: false, isolate: false, target: 70, range: 10, soft: 15, edge: 70, smooth: 0, amount: 45, focus: 75, focusRange: 6, fog: 45, fogStart: 10, sceneDepth: 20, fogColor: '#c9d1d8',
     wave: false, waveStyle: 'scan', waveDir: 'near', waveSpeed: .25, waveForce: 100, waveCount: 3, waveSharp: 70, waveOver: false,
-    scanTrail: 60, scanLines: true, ruler: true, metres: false, nearM: 1, farM: 20 };
+    scanTrail: 60, scanLines: true, ruler: true, metres: false, fxStyle: 'move', fromD: 100, toD: 0, timing: 'loop', nearM: 1, farM: 20 };
   const CTL = {
     depth: [['far', 'Far limit (black)', 0, 99, 1, '%'], ['near', 'Near limit (white)', 1, 100, 1, '%'], ['gamma', 'Gamma', .2, 4, .05, ''], ['invert', 'Invert'], ['isolate', 'Isolate one depth'],
       ['target', 'Target depth', 0, 100, 1, '%', 'isolate'], ['range', 'Tolerance', 0, 50, 1, '%', 'isolate'], ['soft', 'Softness', 0, 50, 1, '%', 'isolate']],
     blur: [['amount', 'Blur amount', 0, 100, 1, '%'], ['focus', 'Focus depth', 0, 100, 1, '%'], ['focusRange', 'In-focus range', 0, 40, 1, '%']],
     fog: [['fog', 'Fog amount', 0, 100, 1, '%'], ['fogStart', 'Starts at', 0, 90, 1, '%'], ['sceneDepth', 'Scene depth (far ÷ near)', 2, 100, 1, '×'], ['fogColor', 'Fog colour']],
-    wave: [['wave', 'Animate the depth'], ['waveStyle', 'Style', { scan: 'Depth scan', light: 'Light waves', flow: 'Colour flow' }, 'wave'], ['waveDir', 'Direction', { near: 'Back to front', away: 'Front to back' }, 'wave'], ['waveSpeed', 'Speed', .05, 2, .05, ' /s', 'wave'], ['waveForce', 'Strength', 0, 100, 1, '%', 'wave'],
-      ['scanTrail', 'Trail length', 0, 100, 1, '%', 'scan'], ['waveCount', 'Number of waves', .5, 12, .5, '', 'waves'], ['waveSharp', 'Sharpness', 0, 100, 1, '%', 'wave'], ['waveOver', 'Show on original picture', 'wave'],
-      ['scanLines', 'Distance lines', 'scan'], ['ruler', 'Depth scale', 'scan'], ['metres', 'Show metres', 'scan'], ['nearM', 'Nearest point is at', .2, 20, .1, ' m', 'metres'], ['farM', 'Farthest point is at', 2, 300, 1, ' m', 'metres']],
+    wave: [['wave', 'Animate'], ['waveStyle', 'Style', { scan: 'Depth scan', light: 'Light waves', flow: 'Colour flow' }, 'inDepth'], ['fxStyle', 'Style', { move: 'Move focus / fog', scan: 'Light scan', light: 'Light waves' }, 'inFx'],
+      ['fromD', 'From depth (100% = back)', 0, 100, 1, '%', 'sweep'], ['toD', 'To depth (0% = front)', 0, 100, 1, '%', 'sweep'], ['waveDir', 'Direction', { near: 'Back to front', away: 'Front to back' }, 'waves'],
+      ['timing', 'Timing', { loop: 'Repeat', bounce: 'There and back', once: 'Once over whole clip' }, 'wave'], ['waveSpeed', 'Speed', .05, 2, .05, ' /s', 'speed'], ['waveForce', 'Strength', 0, 100, 1, '%', 'light'],
+      ['scanTrail', 'Trail length', 0, 100, 1, '%', 'scan'], ['waveCount', 'Number of waves', .5, 12, .5, '', 'waves'], ['waveSharp', 'Sharpness', 0, 100, 1, '%', 'light'], ['waveOver', 'Show on original picture', 'inDepth'],
+      ['scanLines', 'Distance lines', 'scan'], ['ruler', 'Depth scale', 'sweep'], ['metres', 'Show metres', 'scale'], ['nearM', 'Nearest point is at', .2, 20, .1, ' m', 'metres'], ['farM', 'Farthest point is at', 2, 300, 1, ' m', 'metres']],
     all: [['edge', 'Snap to edges', 0, 100, 1, '%'], ['smooth', 'Soften', 0, 100, 1, '%']],
   };
   let set = { ...DEF }; try { Object.assign(set, JSON.parse(localStorage.getItem('depthmap2') || '{}')); } catch { }
@@ -37,7 +39,7 @@
     const q = p => { let c = 0; for (let i = 0; i < 400; i++) if ((c += n[i]) >= sum * p) return i / 4; return 100; };
     set.far = Math.floor(q(.01)); set.near = Math.max(set.far + 1, Math.ceil(q(.995))); sync();
   };
-  const shown = n => ({ scan: set.wave && set.waveStyle === 'scan', waves: set.wave && set.waveStyle !== 'scan', metres: set.wave && set.waveStyle === 'scan' && set.metres })[n] ?? set[n];
+  const shown = n => { const y = DM.style(set), sweep = y === 'scan' || y === 'move'; return { inDepth: y && set.mode === 'depth', inFx: y && set.mode !== 'depth', sweep, scan: y === 'scan', waves: y === 'light' || y === 'flow', light: y && y !== 'move', speed: y && set.timing !== 'once', scale: sweep && set.ruler, metres: sweep && set.ruler && set.metres }[n] ?? set[n]; };
   function sync() {
     if (set.farM <= set.nearM * 1.2) set.farM = Math.ceil(set.nearM * 1.2 + 1);
     for (const k in DEF) {
@@ -47,13 +49,12 @@
     }
     for (const x of document.querySelectorAll('[data-needs]')) x.hidden = !shown(x.dataset.needs);
     for (const x of document.querySelectorAll('[data-mode]')) x.setAttribute('aria-pressed', x.dataset.mode === set.mode);
-    $('g-wave').hidden = set.mode !== 'depth';
     for (const m of ['depth', 'blur', 'fog']) $('g-' + m).hidden = set.mode !== m;
     for (const x of $('pal').children) x.setAttribute('aria-pressed', x.dataset.p === set.palette);
     try { localStorage.setItem('depthmap2', JSON.stringify(set)); } catch { }
     pick(); formats(); draw(); tick();
   }
-  const pickable = () => set.mode === 'blur' ? 'focus' : set.mode === 'depth' && set.isolate ? 'target' : null;
+  const pickable = () => DM.style(set) === 'move' ? null : set.mode === 'blur' ? 'focus' : set.mode === 'depth' && set.isolate ? 'target' : null;
   function pick() { const p = pickable(); view.style.cursor = p ? 'crosshair' : ''; $('hint').textContent = p === 'focus' ? 'Click the picture to choose what stays sharp.' : p ? 'Click the picture to choose the depth to keep.' : ''; }
 
   // ---- picture
@@ -62,12 +63,13 @@
     if (!r || !cur || !clip) return;
     r.depth(cur, ...range); r.render(set, 'canvas', compare ? split : -1, phase); hist();
   }
+  const span = () => clip.video ? clip.end(b) - clip.frames[a].t : +$('length').value;
   /** Live waves while paused or on a photo. During playback the phase follows the video, exactly as in the export. */
   function tick() {
-    if (beat || !(set.wave && set.mode === 'depth')) return; let last = performance.now();
+    if (beat || !set.wave) return; let last = performance.now();
     const step = now => {
-      if (!(set.wave && set.mode === 'depth')) { beat = 0; phase = 0; return; }
-      if (cur && r && !playing && !job && waiting === null) { phase += (now - last) / 1000 * set.waveSpeed; r.render(set, 'canvas', compare ? split : -1, phase); }
+      if (!set.wave) { beat = 0; phase = 0; draw(); return; }
+      if (cur && r && !playing && !job && waiting === null) { const dt = (now - last) / 1000; phase = set.timing === 'once' ? (phase % 1 + dt / span()) % 1 : phase + dt * set.waveSpeed; r.render(set, 'canvas', compare ? split : -1, phase); }
       last = now; beat = requestAnimationFrame(step);
     };
     beat = requestAnimationFrame(step);
@@ -124,7 +126,7 @@
   }
   const covered = () => done && a >= done[0] && b <= done[1];
   function formats(force) {
-    const f = $('format'), k = clip?.video ? 'v' : 'p', g = DM.isGrey(set), mv = !!clip?.video || set.wave && set.mode === 'depth', key = k + g + mv; if (!clip || (f.dataset.k === key && !force)) return; f.dataset.k = key;
+    const f = $('format'), k = clip?.video ? 'v' : 'p', g = DM.isGrey(set), mv = !!clip?.video || set.wave, key = k + g + mv; if (!clip || (f.dataset.k === key && !force)) return; f.dataset.k = key;
     const was = f.value, png = g ? ['png16', 'PNG, 16-bit'] : ['png16', 'PNG'], L = mv ? [['mp4', 'MP4 video (H.264)'], ...(DM.hosted ? [] : [['mov', 'MOV video (H.264)']]), ['zip', g ? 'PNG sequence, 16-bit (ZIP)' : 'PNG sequence (ZIP)'], [png[0], (clip.video ? 'This frame: ' : 'Still picture: ') + png[1]]] : [png, ...(g ? [['png8', 'PNG, 8-bit']] : []), ['jpg', 'JPEG']];
     f.innerHTML = L.map(([v, t]) => `<option value="${v}">${t}</option>`).join(''); const w = moveTo || was; moveTo = null; if (L.some(x => x[0] === w)) f.value = w; if (r) state(); $('q-row').hidden = !/mp4|mov/.test(f.value);
   }
@@ -173,7 +175,7 @@
           if (playing !== me) break; const due = t0 + (c.frames[i].t - base) * 1000, late = performance.now() - due;
           if (late > 60 && i < b) continue; c.draw(s, src); const d = await c.depth(i); if (playing !== me) break;
           if (late < 0) await new Promise(q => setTimeout(q, due - performance.now())); await new Promise(requestAnimationFrame); if (playing !== me) break;
-          at = i; cur = d; phase = (c.frames[i].t - c.frames[a].t) * set.waveSpeed; r.frame(src); paint(); time();
+          at = i; cur = d; phase = DM.phase(set, c.frames[i].t - c.frames[a].t, c.frames[b].t - c.frames[a].t || 1); r.frame(src); paint(); time();
         }
         if (playing === me) at = a;
       }
