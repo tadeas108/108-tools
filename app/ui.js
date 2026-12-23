@@ -258,6 +258,9 @@
     if (!(clip?.video || photo()) || job || /INPUT|SELECT|BUTTON|SUMMARY/.test(e.target.tagName) && e.target.type !== 'range' || document.querySelector('dialog[open]')) return; const k = e.key.toLowerCase();
     if (k === ' ') { e.preventDefault(); play(); } else if (photo()) { const d = { arrowleft: -1, arrowright: 1 }[k]; if (d && e.target.type !== 'range') { run1 = false; $('play').textContent = 'Play'; seek((Math.min(total() - 1, Math.max(0, Math.floor(spot * 30) + d)) + .01) / 30); draw(); } } else if (k === 'i') mark('in'); else if (k === 'o') mark('out'); else if ((k === 'arrowleft' || k === 'arrowright') && e.target.type !== 'range') { stop(); show(Math.min(clip.frames.length - 1, Math.max(0, at + (k === 'arrowleft' ? -1 : 1)))); }
   });
+  const fold = closed => { root.dataset.left = closed ? 'closed' : 'open'; $('fold').setAttribute('aria-expanded', !closed); $('fold').title = closed ? 'Show presets' : 'Hide presets'; };
+  try { fold(localStorage.getItem('depthmap-left') === 'closed'); } catch { fold(false); }
+  $('fold').onclick = () => { const c = root.dataset.left !== 'closed'; fold(c); try { localStorage.setItem('depthmap-left', c ? 'closed' : 'open'); } catch { } };
   $('help').onclick = () => $('about').showModal(); $('about').onclick = e => { if (e.target === $('about')) $('about').close(); };
   new ResizeObserver(() => { if (fit() && !playing && !job) show(at); else if (clip) draw(); }).observe($('stage'));
 
