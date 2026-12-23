@@ -76,7 +76,7 @@ DM.analyse = async (clip, a, b, base, signal, progress) => {
 const store = { keep: (...x) => store.clip.keep(...x) };
 DM.analyseInto = (clip, ...rest) => { store.clip = clip; clip.depths = []; clip.cache.clear(); return DM.analyse(clip, ...rest); };
 
-DM.hasRuler = s => s.ruler && ['scan', 'move'].includes(DM.style(s));
+DM.hasRuler = s => s.ruler && ['scan', 'move', 'relight'].includes(DM.style(s));
 DM.isGrey = s => s.mode === 'depth' && s.palette === 'grey' && !(s.wave && s.waveOver) && !DM.hasRuler(s);
 
 /** Photo -> animation: whole number of waves, so the clip loops without a jump. */
@@ -89,7 +89,7 @@ async function* loop(o) {
 DM.export = async (o, signal, progress) => {
   const { clip, a, b, W, H, format, settings: s } = o, M = Mediabunny, grey = DM.isGrey(s), moving = !clip.video;
   const type = { mp4: 'video/mp4', mov: 'video/quicktime', zip: 'application/zip', png16: 'image/png', png8: 'image/png', jpg: 'image/jpeg' }[format], ext = { png16: 'png', png8: 'png' }[format] || format;
-  const tag = { depth: 'depth', blur: 'blur', fog: 'fog' }[s.mode], file = `${clip.name}_${tag}.${ext}`;
+  const tag = { depth: 'depth', blur: 'blur', fog: 'fog', light: 'relight' }[s.mode], file = `${clip.name}_${tag}.${ext}`;
   const save = await DM.openSave(file, type); if (!save) return null;
   const dev = DM.engine.device, still = ext === 'png' || ext === 'jpg', view = still || format === 'zip' ? DM.canvas(W, H) : null;
   const r = new DM.Renderer(dev, view), c = DM.canvas(W, H), set = { ...s, final: true };

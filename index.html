@@ -33,7 +33,7 @@ input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(
 #scrub::-webkit-slider-thumb{width:6px;height:24px;margin-top:-7px;border-radius:2px}
 aside{background:var(--wall);display:grid;grid-template-rows:minmax(0,1fr) auto}
 #panel{overflow:auto;padding:14px 16px;display:grid;gap:16px;align-content:start;scrollbar-color:var(--edge) transparent}
-.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.modes button{padding:0 4px}
+.modes{display:grid;grid-template-columns:1.35fr .8fr .8fr 1fr;gap:4px}.modes button{padding:0 2px}
 section{display:grid;gap:8px}section>h2{font-size:15px;font-weight:600}.head{display:flex;gap:6px;align-items:center}.head h2{flex:1;font-size:15px;font-weight:600}.head button{min-height:30px;padding:0 10px;font-size:14px}
 .ctl{display:grid;grid-template-columns:1fr auto;column-gap:10px}.ctl input{grid-column:1/-1}.ctl output{font-variant-numeric:tabular-nums;color:var(--mid)}
 .row{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px;min-height:36px}.row select{max-width:190px}
@@ -64,12 +64,13 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
 </main>
 <aside>
   <div id="panel">
-    <div class="modes"><button type="button" data-mode="depth">Depth map</button><button type="button" data-mode="blur">Blur</button><button type="button" data-mode="fog">Fog</button></div>
+    <div class="modes"><button type="button" data-mode="depth">Depth map</button><button type="button" data-mode="blur">Blur</button><button type="button" data-mode="fog">Fog</button><button type="button" data-mode="light">Relight</button></div>
     <p id="hint"></p>
     <section id="g-wave"><h2>Animate</h2></section>
     <section id="g-depth"><h2>Colours</h2><div id="pal"></div><div class="head"><h2>Levels</h2><button type="button" id="auto">Auto</button></div><canvas id="hist" role="img" aria-label="How much of the frame is at each depth, far on the left, near on the right"></canvas></section>
     <section id="g-blur"><h2>Lens blur</h2></section>
     <section id="g-fog"><h2>Fog</h2></section>
+    <section id="g-light"><h2>Light</h2></section>
     <section id="g-all"><div class="head"><h2>Clean-up</h2><button type="button" id="reset">Reset all</button></div></section>
     <button type="button" id="compare" aria-pressed="false">Compare with original</button>
     <p id="gpu"></p>
@@ -98,6 +99,7 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
 <h3>Clean edges</h3><p>Depth is calculated smaller than the picture. It is enlarged with <a href="https://www.microsoft.com/en-us/research/?p=156388">joint bilateral upsampling</a>, which uses the picture’s colours to place the edges.</p>
 <h3>Lens blur</h3><p>For a thin lens, the blur disc grows with the difference in 1 ÷ distance from the focus point, which is what the network measures (<a href="https://arxiv.org/abs/1806.04171">Wadhwa et al. 2018</a>). Blur is mixed in linear light, as in a camera.</p>
 <h3>Fog</h3><p>I = J·t + A·(1 − t), with t = e<sup>−βz</sup>: light from an object fades exponentially with distance and fog light replaces it (<a href="https://people.csail.mit.edu/kaiming/publications/pami10dehaze.pdf">He et al.</a>). Real distances are unknown, so you set how deep the scene is.</p>
+<h3>Relight</h3><p>A curtain of light moves through the scene. How much a point receives depends on its depth and on how its surface faces the light, both taken from the depth map. Things nearer than the light become silhouettes. Objects do not cast shadows on each other.</p>
 <h3>Depth scan and metres</h3><p>The scan moves evenly through the measured depth. The scale shows percent, because one camera does not give real distances. If you know how far the nearest and farthest points are, enter them and the scale converts to metres: 1/z changes evenly between the two.</p>
 <h3>Limits</h3><p>It is an estimate. Glass and reflections are the hardest cases, and very thin objects can lose detail.</p>
 <button type="button" onclick="this.closest('dialog').close()">Close</button></dialog>

@@ -2,7 +2,7 @@
 // Turns a frame plus its depth into the final picture on the GPU.
 DM.palettes = { grey: 0, inferno: 1, turbo: 2, viridis: 3, magma: 4 };
 /** Animation style in the current mode: 'scan' | 'light' | 'flow' | 'move' (focus or fog travels) | null */
-DM.style = s => !s.wave ? null : s.mode === 'depth' ? s.waveStyle : s.fxStyle;
+DM.style = s => !s.wave ? null : s.mode === 'light' ? 'relight' : s.mode === 'depth' ? s.waveStyle : s.fxStyle;
 /** Phase counts turns: repeating, or 0..1 once over the whole clip. */
 DM.phase = (s, t, total) => s.timing === 'once' ? Math.min(1, t / total) : t * s.waveSpeed;
 DM.turn = (s, phase) => { if (s.timing === 'once') return Math.min(1, phase); const p = phase - Math.floor(phase); return s.timing === 'bounce' ? 1 - Math.abs(2 * p - 1) : p; };
@@ -14,13 +14,19 @@ DM.scan = (s, phase) => {
   return { from, dir, len, trail, w, head, at: from + dir * Math.min(len, Math.max(0, head)), on: head > 0 && head < len };
 };
 DM.moved = (s, phase) => { const p = DM.turn(s, phase), e = p * p * (3 - 2 * p); return 1 - (s.fromD + (s.toD - s.fromD) * e) / 100; };
+/** Relight: where the light is (0 = farthest, 1 = nearest) and how bright. A repeating sweep fades at its ends so it never pops. */
+DM.lamp = (s, phase) => {
+  if (!s.wave) return [1 - s.lightAt / 100, 1];
+  const p = DM.turn(s, phase), f = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+  return [1 - (s.fromD + (s.toD - s.fromD) * p) / 100, s.timing === 'loop' ? f(p / .12) * f((1 - p) / .12) : 1];
+};
 DM.limits = s => s.mode === 'depth' ? [Math.max(s.near, s.far + 1) / 100, s.far / 100] : [1, 0];
 DM.metres = (s, d) => 1 / (1 / s.farM + Math.min(1, Math.max(0, d)) * (1 / s.nearM - 1 / s.farM));
 DM.step = s => { const x = (s.farM - s.nearM) / 10; return [.1, .2, .5, 1, 2, 5, 10, 20, 50].find(v => v >= x) || 100; };
 /** Scale along the bottom: far on the left, near on the right, with the scan position. */
 DM.ruler = (c, s, phase) => {
   const x = c.getContext('2d'), W = c.width, H = c.height, k = Math.min(W, H) / 720, L = W * .06, R = W * .94, y = H - 46 * k;
-  const [near, far] = DM.limits(s), X = u => L + (R - L) * u, q = DM.scan(s, phase), move = DM.style(s) === 'move', u = move ? DM.moved(s, phase) : q.at;
+  const [near, far] = DM.limits(s), X = u => L + (R - L) * u, q = DM.scan(s, phase), lamp = DM.style(s) === 'relight', move = lamp || DM.style(s) === 'move', u = lamp ? DM.lamp(s, phase)[0] : move ? DM.moved(s, phase) : q.at;
   const dist = u => DM.metres(s, far + u * (near - far)), m = v => (v < 10 ? v.toFixed(1) : Math.round(v)) + ' m';
   x.clearRect(0, 0, W, H);
   const g = x.createLinearGradient(0, H - 130 * k, 0, H); g.addColorStop(0, '#0000'); g.addColorStop(1, '#000c'); x.fillStyle = g; x.fillRect(0, H - 130 * k, W, 130 * k);
@@ -43,7 +49,7 @@ DM.Renderer = class {
   constructor(dev, canvas) {
     this.dev = dev; this.canvas = canvas; this.tex = {}; this.pipes = {};
     if (canvas) { this.ctx = canvas.getContext('webgpu'); this.format = navigator.gpu.getPreferredCanvasFormat(); this.ctx.configure({ device: dev, format: this.format, alphaMode: 'opaque' }); }
-    this.uni = dev.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.uni = dev.createBuffer({ size: 224, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.smp = dev.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     this.mod = dev.createShaderModule({ code: DM.wgsl });
     const lut = new Uint8Array(256 * 5 * 4).fill(255);
@@ -79,13 +85,14 @@ DM.Renderer = class {
   render(s, target = 'canvas', split = -1, phase = 0) {
     const { W, H, dev } = this, blur = s.mode === 'blur', lin = c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
     const smooth = s.smooth / 100 * .02 * H, fog = [1, 3, 5].map(i => lin(parseInt(s.fogColor.slice(i, i + 2), 16) / 255));
-    const [near, far] = DM.limits(s), scan = DM.scan(s, phase), style = DM.style(s), at = style === 'move' ? DM.moved(s, phase) : null;
+    const [near, far] = DM.limits(s), scan = DM.scan(s, phase), lamp = DM.lamp(s, phase), style = DM.style(s), at = style === 'move' ? DM.moved(s, phase) : null;
     const focus = at !== null && blur ? at : s.focus / 100, z = at === null ? 0 : 1 / (1 / s.sceneDepth + at * (1 - 1 / s.sceneDepth)), fogStart = at !== null && s.mode === 'fog' ? Math.min(.97, (z - 1) / (s.sceneDepth - 1)) : s.fogStart / 100;
     dev.queue.writeBuffer(this.uni, 0, new Float32Array([W, H, this.w, this.h, this.scale, this.bias, near, far, 1 / s.gamma, +s.invert, +s.isolate, s.target / 100,
-      s.range / 100, s.soft / 100, s.edge / 100, { depth: 0, blur: 1, fog: 2 }[s.mode], DM.palettes[s.palette], split, target === 'canvas' ? 1 : 0, focus,
+      s.range / 100, s.soft / 100, s.edge / 100, { depth: 0, blur: 1, fog: 2, light: 3 }[s.mode], DM.palettes[s.palette], split, target === 'canvas' ? 1 : 0, focus,
       s.focusRange / 100, s.amount / 100 * .09 * H, .045 * H, target === 'canvas' && !s.final ? 110 : 260, s.fog / 100 * 6, fogStart, s.sceneDepth, smooth, ...fog, 0,
-      style && style !== 'move' ? s.waveForce / 100 : 0, s.waveCount, DM.turn(s, phase) * (s.waveDir === 'near' ? -1 : 1), 1 + (s.waveSharp / 100) ** 2 * 40, { light: 0, flow: 1, scan: 2 }[style] ?? 0, +s.waveOver, scan.dir, +s.scanLines,
-      scan.head, scan.trail, scan.w, s.metres ? DM.step(s) : 0, 1 / s.nearM, 1 / s.farM, scan.from, scan.len]));
+      style && style !== 'move' && style !== 'relight' ? s.waveForce / 100 : 0, s.waveCount, DM.turn(s, phase) * (s.waveDir === 'near' ? -1 : 1), 1 + (s.waveSharp / 100) ** 2 * 40, { light: 0, flow: 1, scan: 2 }[style] ?? 0, +s.waveOver, scan.dir, +s.scanLines,
+      scan.head, scan.trail, scan.w, s.metres ? DM.step(s) : 0, 1 / s.nearM, 1 / s.farM, scan.from, scan.len,
+      ...[1, 3, 5].map(i => lin(parseInt(s.lightColor.slice(i, i + 2), 16) / 255)), lamp[0], .02 + (s.lightWidth / 100) ** 1.5 * .8, s.lightPower / 100 * lamp[1], s.ambient / 100, s.shape / 100]));
     if (DM.hasRuler(s) && target !== 'grey') {
       if (this.rule?.width !== W || this.rule.height !== H) this.rule = DM.canvas(W, H);
       DM.ruler(this.rule, s, phase); dev.queue.copyExternalImageToTexture({ source: this.rule }, { texture: this.make('lab', W, H, 'rgba8unorm'), premultipliedAlpha: true }, [W, H]);
@@ -103,7 +110,7 @@ DM.Renderer = class {
     }
     const out = target === 'canvas' ? this.ctx.getCurrentTexture() : this.make(target, W, H, target === 'grey' ? 'r32float' : 'rgba16float');
     if (target === 'grey') this.pass(e, 'grey', out, 'r32float', [0, 5]);
-    else this.pass(e, blur ? 'finalBlur' : 'finalPic', out, target === 'canvas' ? this.format : 'rgba16float', blur ? [0, 1, 2, 5, 8, 9, 13] : [0, 2, 5, 10, 13]);
+    else this.pass(e, blur ? 'finalBlur' : s.mode === 'light' ? 'finalLight' : 'finalPic', out, target === 'canvas' ? this.format : 'rgba16float', blur ? [0, 1, 2, 5, 8, 9, 13] : s.mode === 'light' ? [0, 2, 3, 5, 13] : [0, 2, 5, 10, 13]);
     dev.queue.submit([e.finish()]);
   }
   /** Pack the last render into bytes: 'i420' (BT.709, video range) or 'be16' (big-endian grey). */
@@ -130,7 +137,8 @@ DM.wgsl = `
 struct P { size:vec2f, low:vec2f, scale:f32, bias:f32, near:f32, far:f32, gamma:f32, invert:f32, iso:f32, aim:f32, tol:f32, soft:f32, edge:f32, mode:f32,
   pal:f32, split:f32, dither:f32, focus:f32, range:f32, k:f32, cap:f32, taps:f32, fog:f32, fogStart:f32, ratio:f32, smo:f32, fogColor:vec3f, pad:f32,
   wave:f32, waves:f32, phase:f32, sharp:f32, flow:f32, over:f32, dir:f32, lines:f32,
-  head:f32, trail:f32, width:f32, step:f32, nearInv:f32, farInv:f32, start:f32, len:f32 };
+  head:f32, trail:f32, width:f32, step:f32, nearInv:f32, farInv:f32, start:f32, len:f32,
+  lampColor:vec3f, lampAt:f32, lampWidth:f32, lampPower:f32, ambient:f32, shape:f32 };
 @group(0) @binding(0) var<uniform> p:P;
 @group(0) @binding(1) var smp:sampler;
 @group(0) @binding(2) var src:texture_2d<f32>;
@@ -272,6 +280,27 @@ fn tent(t:texture_2d<f32>,uv:vec2f)->vec4f { let e=1./vec2f(textureDimensions(t)
   var c=toLin(o); c=mix(c,f.rgb/max(f.a,1e-3),smoothstep(.5,2.5,-r)*step(.02,f.a));
   c=mix(c,n.rgb/max(n.a,1e-3),max(clamp(n.a,0.,1.)*step(.02,n.a),smoothstep(.5,2.5,r)*step(.001,n.a)));
   return finish(lit(toSrgb(c),d,vec3f(1.),sc),o,q.xy);
+}
+
+// Relight. A curtain of light stands at one depth. Each point gets light by its depth distance from the curtain and by how its
+// surface faces the light, with surface direction taken from the depth map. Things nearer than the light turn into silhouettes.
+fn soft(q:vec2f)->f32 {
+  let g=q/p.size*p.low-.5; let c=vec2i(round(g)); let top=vec2i(p.low)-1; var a=0.; var n=0.;
+  for(var y=-2;y<=2;y++){for(var x=-2;x<=2;x++){ let t=c+vec2i(x,y); let r=vec2f(t)-g; let w=exp(-dot(r,r)/2.4); n+=w; a+=w*(f32(textureLoad(dep,clamp(t,vec2i(0),top),0).r)*p.scale+p.bias); }}
+  return a/n;
+}
+fn depthZ(d:f32)->f32 { return 1./mix(1./p.ratio,1.,clamp(d,0.,1.)); }
+fn point(q:vec2f)->vec3f { let z=depthZ(soft(q)); return vec3f((q.x-p.size.x*.5)/p.size.y,(p.size.y*.5-q.y)/p.size.y,1.)*vec3f(z,z,z); }
+@fragment fn finalLight(@builtin(position) q:vec4f)->@location(0) vec4f {
+  let i=vec2i(q.xy); let o=textureLoad(src,i,0).rgb; let d=textureLoad(dT,i,0).r;
+  let e=p.size.y/p.low.y*1.5; let P=point(q.xy);
+  var n=cross(point(q.xy+vec2f(e,0.))-point(q.xy-vec2f(e,0.)), point(q.xy-vec2f(0.,e))-point(q.xy+vec2f(0.,e)));
+  n=n/max(length(n),1e-9); if(dot(n,P)>0.){ n=-n; }
+  let toLight=normalize(vec3f(-P.x*.4,.45*P.z,depthZ(p.lampAt)-P.z));
+  let face=clamp(dot(n,toLight)*1.25+.12,0.,1.3); let a=(d-p.lampAt)/p.lampWidth;
+  let light=p.lampColor*p.lampPower*exp(-a*a)*mix(1.,face,p.shape);
+  let c=toLin(o)*(p.ambient+light);
+  return finish(toSrgb(select(c,1.-(1.-.7)*exp(-(c-.7)/.3),c>vec3f(.7))),o,q.xy);   // soft shoulder instead of clipped highlights
 }
 
 fn px(x:i32,y:i32)->vec3f { return textureLoad(inT,clamp(vec2i(x,y),vec2i(0),vec2i(p.size)-1),0).rgb; }
