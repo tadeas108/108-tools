@@ -54,7 +54,20 @@ DM.presets = api => {
         const was = [mine, gone]; if (p.ready) gone = [...gone, id(p)]; else mine = mine.filter(q => q !== p); store(); draw(); say(`Deleted “${b.title}”. `);
         const u = document.createElement('button'); u.type = 'button'; u.textContent = 'Undo'; u.onclick = () => { [mine, gone] = was; store(); draw(); say(''); }; $('preset-note').append(u);
       };
-      w.append(b, x); box.append(w);
+      const e = document.createElement('button'); e.type = 'button'; e.className = 'edit'; e.textContent = '✎'; e.title = 'Rename'; e.setAttribute('aria-label', 'Rename preset ' + b.title);
+      e.onclick = () => {
+        const i = document.createElement('input'); i.type = 'text'; i.maxLength = 40; i.value = p.name; i.setAttribute('aria-label', 'New name'); let open = true; say('Enter saves, Esc cancels.');
+        const end = keep => {
+          if (!open) return; const name = i.value.trim();
+          if (keep && name && name !== p.name && [...mine, ...ready].some(q => q !== p && q.mode === p.mode && q.name === name)) { open = false; draw(); return say(`“${name} (${TAG[p.mode]})” already exists. Choose another name.`); }
+          open = false; const change = keep && name && name !== p.name;
+          if (change) { const q = { mode: p.mode, name, v: p.v }; if (p.ready) { gone = [...gone, id(p)]; mine = [q, ...mine]; } else mine = mine.map(o => o === p ? q : o); store(); }
+          draw(); say(change ? `Renamed to “${name} (${TAG[p.mode]})”.` : '');
+        };
+        i.onkeydown = k => { if (k.key === 'Enter') { k.preventDefault(); end(true); } else if (k.key === 'Escape') end(false); }; i.onblur = () => end(true);
+        w.replaceChildren(i); i.focus(); i.select();
+      };
+      w.append(b, e, x); box.append(w);
     }
     $('preset-out').disabled = !mine.length; $('preset-back').hidden = !gone.length;
   }
