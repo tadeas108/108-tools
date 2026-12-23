@@ -78,10 +78,12 @@ DM.analyseInto = (clip, ...rest) => { store.clip = clip; clip.depths = []; clip.
 
 DM.isGrey = s => s.mode === 'depth' && s.palette === 'grey' && !(s.wave && s.waveOver);
 
-/** Photo -> animation: whole number of waves, so the clip loops without a jump. */
+/** Photo -> animation. Whole number of passes, so the clip loops without a jump. The timeline uses the same numbers. */
+DM.photoTurns = s => Math.max(1, Math.round(s.waveSpeed * s.length));
+DM.photoPhase = (s, k, n) => s.timing === 'once' ? Math.min(1, k / (n - 1)) : k / n * DM.photoTurns(s);
 async function* loop(o) {
-  const n = Math.round(o.length * 30), turns = o.settings.waveSpeed ? Math.max(1, Math.round(o.settings.waveSpeed * o.length)) : 0;
-  for (let k = 0; k < n; k++) yield [k, null, o.settings.timing === 'once' ? k / (n - 1) : k / n * turns];
+  const n = Math.round(o.length * 30);
+  for (let k = 0; k < n; k++) yield [k, null, DM.photoPhase(o.settings, k, n)];
 }
 
 /** o: {clip, a, b, W, H, format, quality, audio, settings, range:[lo,hi]} -> {name, size} or null if cancelled in the dialog */

@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id), root = document.body, view = $('view');
   const DEF = { mode: 'depth', palette: 'grey', near: 100, far: 0, gamma: 1, invert: false, isolate: false, target: 70, range: 10, soft: 15, edge: 70, smooth: 0, amount: 45, focus: 75, focusRange: 6, fog: 45, fogStart: 10, sceneDepth: 20, fogColor: '#c9d1d8',
     wave: false, waveStyle: 'scan', waveDir: 'near', waveSpeed: .25, waveForce: 100, waveCount: 3, waveSharp: 70, waveOver: false,
-    scanTrail: 60, scanLines: true, lightAt: 50, lightGain: 100, lightTint: 25, lightWidth: 35, ambient: 4, shape: 50, lightColor: '#ffdcae', fxStyle: 'move', ramp: 'none', rampEdit: {}, fromD: 100, toD: 0, timing: 'loop' };
+    scanTrail: 60, scanLines: true, lightAt: 50, lightGain: 100, lightTint: 25, lightWidth: 35, ambient: 4, shape: 50, lightColor: '#ffdcae', fxStyle: 'move', ramp: 'none', rampEdit: {}, length: 5, fromD: 100, toD: 0, timing: 'loop' };
   const CTL = {
     depth: [['far', 'Far limit (black)', 0, 99, 1, '%'], ['near', 'Near limit (white)', 1, 100, 1, '%'], ['gamma', 'Gamma', .2, 4, .05, ''], ['invert', 'Invert'], ['isolate', 'Isolate one depth'],
       ['target', 'Target depth', 0, 100, 1, '%', 'isolate'], ['range', 'Tolerance', 0, 50, 1, '%', 'isolate'], ['soft', 'Softness', 0, 50, 1, '%', 'isolate']],
@@ -19,7 +19,7 @@
     all: [['edge', 'Snap to edges', 0, 100, 1, '%'], ['smooth', 'Soften', 0, 100, 1, '%']],
   };
   let set = { ...DEF }; try { Object.assign(set, JSON.parse(localStorage.getItem('depthmap2') || '{}')); } catch { }
-  let clip = null, at = 0, a = 0, b = 0, single = null, range = [0, 1], done = null, job = null, playing = false, split = .5, compare = false, r = null, cur = null, dirty = false, ready = false, autoFocus = true, waiting = null, phase = 0, beat = 0, moveTo = null;
+  let clip = null, at = 0, a = 0, b = 0, single = null, range = [0, 1], done = null, job = null, playing = false, split = .5, compare = false, r = null, cur = null, dirty = false, ready = false, autoFocus = true, waiting = null, phase = 0, beat = 0, moveTo = null, run1 = true, spot = 0;
   const src = DM.canvas(2, 2);
 
   // ---- settings
@@ -55,7 +55,7 @@
     for (const m of ['depth', 'blur', 'fog', 'light']) $('g-' + m).hidden = set.mode !== m;
     for (const x of $('pal').children) x.setAttribute('aria-pressed', x.dataset.p === set.palette);
     try { localStorage.setItem('depthmap2', JSON.stringify(set)); } catch { }
-    pick(); formats(); draw(); tick(); ramps();
+    pick(); formats(); draw(); tick(); ramps(); bar();
   }
   const pickable = () => DM.style(set) === 'move' ? null : set.mode === 'light' ? (set.wave ? null : 'lightAt') : set.mode === 'blur' ? 'focus' : set.mode === 'depth' && set.isolate ? 'target' : null;
   function pick() { const p = pickable(); view.style.cursor = p ? 'crosshair' : ''; $('hint').textContent = p === 'focus' ? 'Click the picture to choose what stays sharp.' : p === 'lightAt' ? 'Click the picture to place the light at that depth.' : p ? 'Click the picture to choose the depth to keep.' : ''; }
@@ -97,13 +97,23 @@
     $('beat-del').onclick = () => { const i = beat0; beat0 = -1; put(DM.rampPts(set).filter((_, j) => j !== i)); sync(); };
     $('ramp-reset').onclick = () => { const o = { ...set.rampEdit }; delete o[set.ramp]; set.rampEdit = o; beat0 = -1; sync(); };
   }
-  const span = () => clip.video ? clip.end(b) - clip.frames[a].t : +$('length').value;
+  const span = () => clip.video ? clip.end(b) - clip.frames[a].t : set.length;
+  // Timeline for an animated photo: `spot` is the position in seconds, 30 frames per second like the export.
+  const photo = () => !!clip && !clip.video && set.wave, total = () => Math.round(set.length * 30);
+  function seek(t) { const n = total(); spot = t >= set.length ? t % set.length : Math.max(0, t); phase = DM.photoPhase(set, spot * 30, n); time(); }
+  function bar() {
+    const p = photo(); $('time').hidden = !(clip?.video || p); for (const i of ['in', 'out']) $(i).hidden = p; $('lengths').hidden = !p; if (!clip) return;
+    $('scrub').max = p ? total() - 1 : clip.frames.length - 1; $('scrub').classList.toggle('photo', p); if (document.activeElement !== $('length')) $('length').value = set.length;
+    for (const e of document.querySelectorAll('[data-len]')) e.setAttribute('aria-pressed', +e.dataset.len === set.length);
+    if (p) { $('play').textContent = run1 ? 'Pause' : 'Play'; seek(spot); }
+  }
+  const setLength = v => { if (!(v > 0)) return; set.length = Math.min(60, Math.max(1, Math.round(v * 10) / 10)); sync(); };
   /** Live waves while paused or on a photo. During playback the phase follows the video, exactly as in the export. */
   function tick() {
     if (beat || !set.wave) return; let last = performance.now();
     const step = now => {
       if (!set.wave) { beat = 0; phase = 0; draw(); return; }
-      if (cur && r && !playing && !job && waiting === null) { const dt = (now - last) / 1000; phase = set.timing === 'once' ? (phase % 1 + dt / span()) % 1 : phase + dt * set.waveSpeed; r.render(set, 'canvas', compare ? split : -1, phase); graph(); }
+      if (cur && r && !playing && !job && waiting === null) { const dt = (now - last) / 1000; if (!clip.video) { if (run1) seek(spot + dt); } else phase = set.timing === 'once' ? (phase % 1 + dt / span()) % 1 : phase + dt * set.waveSpeed; r.render(set, 'canvas', compare ? split : -1, phase); graph(); }
       last = now; beat = requestAnimationFrame(step);
     };
     beat = requestAnimationFrame(step);
@@ -154,7 +164,7 @@
       const n = await DM.open(file); clip?.close(); clip = n; autoFocus = true; single = cur = done = null; at = a = 0; b = n.frames.length - 1;
       root.dataset.view = 'work'; DM.intro?.stop();
       $('name').textContent = file.name; $('info').textContent = `${n.width} × ${n.height}` + (n.video ? ` · ${+n.fps.toFixed(3)} fps · ${n.frames.length} frames` : '');
-      $('time').hidden = !n.video; $('q-video').hidden = !n.video; $('q-photo').hidden = n.video; $('scrub').max = b; $('audio-row').hidden = !n.audio; formats(true); sizes(); fit(); state(); say('Estimating depth'); await show(0);
+      spot = 0; run1 = true; bar(); $('q-video').hidden = !n.video; $('q-photo').hidden = n.video;  $('audio-row').hidden = !n.audio; formats(true); sizes(); fit(); state(); say('Estimating depth'); await show(0);
     } catch (e) { fail(e); }
     say(''); state();
   }
@@ -184,16 +194,20 @@
   });
   const save = () => {
     const k = +$('size').value / Math.min(clip.width, clip.height) || 1, ev = n => Math.max(2, Math.round(n * k / 2) * 2), f = $('format').value, still = /png|jpg/.test(f);
-    const o = { clip, a: still ? at : a, b: still ? at : b, W: still && k === 1 ? clip.width : ev(clip.width), H: still && k === 1 ? clip.height : ev(clip.height), format: f, quality: $('bitrate').value, audio: $('audio').checked, length: +$('length').value, phase, settings: { ...set }, range: [...range] };
+    const o = { clip, a: still ? at : a, b: still ? at : b, W: still && k === 1 ? clip.width : ev(clip.width), H: still && k === 1 ? clip.height : ev(clip.height), format: f, quality: $('bitrate').value, audio: $('audio').checked, length: set.length, phase, settings: { ...set }, range: [...range] };
     if (still && !clip.depths[at]) { clip.depths[at] = single.m; o.temp = true; }
     return run('Exporting', async (sig, p) => { try { const x = await DM.export(o, sig, p); return x ? `Saved ${x.name} (${(x.size / 1e6).toFixed(1)} MB).` : ''; } finally { if (o.temp && clip.video) { clip.depths[at] = undefined; delete clip.depths[at]; } } });
   };
   function state() {
     root.dataset.job = job ? '1' : ''; const still = /png|jpg/.test($('format').value), ok = clip && cur && (covered() || still && (clip.depths[at] || single?.i === at));
     $('calc').hidden = !clip?.video || !!covered() || !!job; $('calc').disabled = !ready || !cur; $('save').hidden = !!job; $('save').disabled = !ok; $('cancel').hidden = !job; $('save').classList.toggle('quiet', !$('calc').hidden);
-    $('play').disabled = !covered() || !!job; $('preview').hidden = !clip?.video || !!clip.depths[at] || !!job; $('len-row').hidden = !clip || clip.video || still; for (const e of document.querySelectorAll('.lock')) e.disabled = !!job; time();
+    $('play').disabled = !covered() || !!job; $('preview').hidden = !clip?.video || !!clip.depths[at] || !!job; bar(); for (const e of document.querySelectorAll('.lock')) e.disabled = !!job; time();
   }
   function time() {
+    if (photo()) {
+      const s = $('scrub'), f = Math.min(total() - 1, Math.floor(spot * 30)), n = DM.photoTurns(set); s.value = f; s.style.setProperty('--a', '0%'); s.style.setProperty('--b', '100%'); s.style.setProperty('--s', 100 / set.length + '%'); s.classList.add('done');
+      $('clock').textContent = `${spot.toFixed(2)} s of ${set.length} s`; $('sel').textContent = set.timing === 'once' ? '1 pass' : `${n} ${n > 1 ? 'passes' : 'pass'}`; return;
+    }
     if (!clip?.video) return; const s = $('scrub'), n = clip.frames.length - 1 || 1, t = x => { const v = clip.frames[x].t; return `${Math.floor(v / 60)}:${(v % 60).toFixed(2).padStart(5, '0')}`; };
     s.value = at; s.style.setProperty('--a', a / n * 100 + '%'); s.style.setProperty('--b', b / n * 100 + '%'); s.classList.toggle('done', !!covered()); $('clock').textContent = `${t(at)} · frame ${at + 1} of ${clip.frames.length}`; $('sel').textContent = a || b < clip.frames.length - 1 ? `Using frames ${a + 1} to ${b + 1}` : 'Using the whole clip';
   }
@@ -201,6 +215,7 @@
 
   // ---- playback: decodes the same frames that are analysed and exported, so picture and depth always match
   async function play() {
+    if (photo()) { run1 = !run1; $('play').textContent = run1 ? 'Pause' : 'Play'; return; }
     if (playing) return stop(); if (!covered() || job) return; const me = playing = {}; $('play').textContent = 'Pause'; const c = clip; if (at >= b || at < a) at = a;
     try {
       while (playing === me) {
@@ -215,14 +230,15 @@
       }
     } catch (e) { fail(e); stop(); }
   }
-  function stop() { playing = false; $('play').textContent = 'Play'; }
+  function stop() { playing = false; if (!photo()) $('play').textContent = 'Play'; }
 
   // ---- events
   $('open').onclick = $('drop').onclick = () => $('file').click(); $('file').onchange = e => { load(e.target.files[0]); e.target.value = ''; };
   addEventListener('dragover', e => { e.preventDefault(); root.dataset.drag = '1'; }); addEventListener('dragleave', e => { if (!e.relatedTarget) delete root.dataset.drag; });
   addEventListener('drop', e => { e.preventDefault(); delete root.dataset.drag; load(e.dataTransfer.files[0]); });
   $('calc').onclick = analyse; $('save').onclick = save; $('cancel').onclick = () => job?.abort(); $('play').onclick = play; $('format').onchange = () => { $('q-row').hidden = !/mp4|mov/.test($('format').value); state(); };
-  $('scrub').oninput = e => { stop(); show(+e.target.value); }; $('detail').onchange = () => { if (clip && !clip.video) { single = null; clip.depths = []; clip.cache.clear(); say('Estimating depth'); show(0).then(() => say('')); } }; $('quality').onchange = () => { if (done && !job) { done = null; clip.depths = []; clip.cache.clear(); single = null; stop(); show(at); state(); } };
+  $('scrub').oninput = e => { if (photo()) { run1 = false; $('play').textContent = 'Play'; seek(+e.target.value / 30 + 1e-4); draw(); return; } stop(); show(+e.target.value); };
+  $('length').onchange = e => { setLength(+e.target.value); e.target.value = set.length; }; for (const e of document.querySelectorAll('[data-len]')) e.onclick = () => setLength(+e.dataset.len); $('detail').onchange = () => { if (clip && !clip.video) { single = null; clip.depths = []; clip.cache.clear(); say('Estimating depth'); show(0).then(() => say('')); } }; $('quality').onchange = () => { if (done && !job) { done = null; clip.depths = []; clip.cache.clear(); single = null; stop(); show(at); state(); } };
   const mark = e => { stop(); if (e === 'in') { a = at; if (b < a) b = clip.frames.length - 1; } else { b = at; if (a > b) a = 0; } state(); }; $('in').onclick = () => mark('in'); $('out').onclick = () => mark('out');
   $('compare').onclick = () => { compare = !compare; $('compare').setAttribute('aria-pressed', compare); $('split').hidden = !compare; draw(); };
   const drag = e => { const q = view.getBoundingClientRect(); split = Math.min(1, Math.max(0, (e.clientX - q.left) / q.width)); $('split').style.left = split * 100 + '%'; draw(); };
@@ -231,8 +247,8 @@
   const depthAt = e => { const q = view.getBoundingClientRect(), x = Math.min(cur.w - 1, Math.floor((e.clientX - q.left) / q.width * cur.w)), y = Math.min(cur.h - 1, Math.floor((e.clientY - q.top) / q.height * cur.h)), R = Math.max(range[1] - range[0], 1e-9); return (cur.lo + cur.data[y * cur.w + x] / 65535 * (cur.hi - cur.lo) - range[0]) / R; };
   view.onclick = e => { const p = pickable(); if (!p || !cur) return; let d = depthAt(e); if (p === 'target') d = Math.min(1, Math.max(0, (d - set.far / 100) / ((set.near - set.far) / 100))) ** (1 / set.gamma); if (p === 'focus') autoFocus = false; set[p] = Math.round(Math.min(1, Math.max(0, d)) * 100); if (p === 'lightAt') set[p] = 100 - set[p]; sync(); };
   addEventListener('keydown', e => {
-    if (!clip?.video || job || /INPUT|SELECT|BUTTON|SUMMARY/.test(e.target.tagName) && e.target.type !== 'range' || document.querySelector('dialog[open]')) return; const k = e.key.toLowerCase();
-    if (k === ' ') { e.preventDefault(); play(); } else if (k === 'i') mark('in'); else if (k === 'o') mark('out'); else if ((k === 'arrowleft' || k === 'arrowright') && e.target.type !== 'range') { stop(); show(Math.min(clip.frames.length - 1, Math.max(0, at + (k === 'arrowleft' ? -1 : 1)))); }
+    if (!(clip?.video || photo()) || job || /INPUT|SELECT|BUTTON|SUMMARY/.test(e.target.tagName) && e.target.type !== 'range' || document.querySelector('dialog[open]')) return; const k = e.key.toLowerCase();
+    if (k === ' ') { e.preventDefault(); play(); } else if (photo()) { const d = { arrowleft: -1, arrowright: 1 }[k]; if (d && e.target.type !== 'range') { run1 = false; $('play').textContent = 'Play'; seek((Math.min(total() - 1, Math.max(0, Math.floor(spot * 30) + d)) + .01) / 30); draw(); } } else if (k === 'i') mark('in'); else if (k === 'o') mark('out'); else if ((k === 'arrowleft' || k === 'arrowright') && e.target.type !== 'range') { stop(); show(Math.min(clip.frames.length - 1, Math.max(0, at + (k === 'arrowleft' ? -1 : 1)))); }
   });
   $('help').onclick = () => $('about').showModal(); $('about').onclick = e => { if (e.target === $('about')) $('about').close(); };
   new ResizeObserver(() => { if (fit() && !playing && !job) show(at); else if (clip) draw(); }).observe($('stage'));
