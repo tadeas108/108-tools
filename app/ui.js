@@ -35,7 +35,7 @@
   const lutCss = p => { if (p === 'grey') return 'linear-gradient(90deg,#000,#fff)'; const s = atob(DM.lut[p]); return 'linear-gradient(90deg,' + [0, 32, 64, 96, 128, 160, 192, 224, 255].map(i => `rgb(${[0, 1, 2].map(c => s.charCodeAt(i * 3 + c))})`).join() + ')'; };
   for (const x of $('pal').children) { x.style.background = lutCss(x.dataset.p); x.onclick = () => { set.palette = x.dataset.p; sync(); }; }
   for (const k in DEF) { const e = $('s-' + k); if (e) e.oninput = () => { if (k === 'focus') autoFocus = false; set[k] = e.type === 'checkbox' ? e.checked : e.type === 'color' || e.type === 'select-one' ? e.value : +e.value; if (k === 'far' && set.near <= set.far) set.near = set.far + 1; if (k === 'wave' && set.wave && clip && !clip.video) moveTo = 'mp4'; if (k === 'near' && set.far >= set.near) set.far = set.near - 1; sync(); }; }
-  for (const x of document.querySelectorAll('[data-mode]')) x.onclick = () => { set.mode = x.dataset.mode; if (set.mode === 'light') { set.wave = true; if (clip && !clip.video) moveTo = 'mp4'; } sync(); };
+  for (const x of document.querySelectorAll('[data-mode]')) x.onclick = () => { presets.note(''); set.mode = x.dataset.mode; if (set.mode === 'light') { set.wave = true; if (clip && !clip.video) moveTo = 'mp4'; } sync(); };
   $('reset').onclick = () => { set = { ...DEF, mode: set.mode }; autoFocus = true; centre(); sync(); };
   $('auto').onclick = () => {
     if (!cur) return; const n = new Float64Array(400), R = Math.max(range[1] - range[0], 1e-9); let sum = 0;
@@ -44,6 +44,14 @@
     set.far = Math.floor(q(.01)); set.near = Math.max(set.far + 1, Math.ceil(q(.995))); sync();
   };
   const shown = n => { const y = DM.style(set), sweep = y === 'scan' || y === 'move' || y === 'relight'; return { still: !set.wave, inDepth: y && set.mode === 'depth', inFx: y && (set.mode === 'blur' || set.mode === 'fog'), sweep, scan: y === 'scan', waves: y === 'light' || y === 'flow', light: y && y !== 'move' && y !== 'relight', speed: y && set.timing !== 'once' }[n] ?? set[n]; };
+  const presets = DM.presets({
+    DEF, get: () => set,
+    apply: ({ rampPts, ...v }) => {
+      if (v.wave && !set.wave && clip && !clip.video) moveTo = 'mp4';
+      const edit = { ...set.rampEdit }; if (rampPts) edit[v.ramp] = rampPts; else delete edit[v.ramp];
+      set = { ...set, ...v, rampEdit: edit }; beat0 = -1; sync();
+    },
+  });
   function sync() {
     for (const k in DEF) {
       const e = $('s-' + k), o = $('o-' + k); if (!e) continue;
@@ -55,7 +63,7 @@
     for (const m of ['depth', 'blur', 'fog', 'light']) $('g-' + m).hidden = set.mode !== m;
     for (const x of $('pal').children) x.setAttribute('aria-pressed', x.dataset.p === set.palette);
     try { localStorage.setItem('depthmap2', JSON.stringify(set)); } catch { }
-    pick(); formats(); draw(); tick(); ramps(); bar();
+    pick(); formats(); draw(); tick(); ramps(); bar(); presets.draw();
   }
   const pickable = () => DM.style(set) === 'move' ? null : set.mode === 'light' ? (set.wave ? null : 'lightAt') : set.mode === 'blur' ? 'focus' : set.mode === 'depth' && set.isolate ? 'target' : null;
   function pick() { const p = pickable(); view.style.cursor = p ? 'crosshair' : ''; $('hint').textContent = p === 'focus' ? 'Click the picture to choose what stays sharp.' : p === 'lightAt' ? 'Click the picture to place the light at that depth.' : p ? 'Click the picture to choose the depth to keep.' : ''; }

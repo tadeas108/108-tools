@@ -41,6 +41,8 @@ section{display:grid;gap:8px}section>h2{font-size:15px;font-weight:600}.head{dis
 select{min-height:38px;padding:0 8px;border:0;border-radius:6px;background:var(--desk);width:100%}
 input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:#fff}input[type=color]{width:56px;height:32px;padding:2px;border:0;border-radius:6px;background:var(--desk)}
 #pal{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}#pal button{min-height:30px;padding:0}#pal button[aria-pressed=true]{outline:2px solid #fff;outline-offset:2px}
+#presets{display:flex;flex-wrap:wrap;gap:6px}#presets span{display:flex;max-width:100%}#presets button{min-height:34px;padding:0 10px;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#presets span:has(.del) button:first-child{border-radius:6px 0 0 6px}#presets .del{flex:none;padding:0 9px;border-radius:0 6px 6px 0;margin-left:1px;color:var(--mid)}
+#preset-form{display:grid;grid-template-columns:1fr auto;gap:6px}#preset-form input{min-height:40px;padding:0 10px;border:0;border-radius:6px;background:var(--desk)}#g-presets .bar button,#preset-note button{min-height:32px;padding:0 10px;font-size:14px}#preset-note{color:var(--mid);font-size:14px}#preset-note:empty{display:none}
 #ramp h3{margin:4px 0 8px;font-size:15px;font-weight:600}#ramps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}#ramps button{display:grid;justify-items:center;gap:2px;padding:6px 2px;font-size:13px}#ramps svg{width:100%;height:30px}#ramps path{fill:none;stroke:currentColor;stroke-width:2}#ramps button[aria-pressed=true]{background:var(--desk)!important;color:var(--near)!important;outline:2px solid var(--near)}
 #curve{display:block;width:100%;height:190px;margin:10px 0 8px;background:var(--far);border-radius:4px;touch-action:none;cursor:pointer}#rampbox button{min-height:34px;padding:0 10px;font-size:14px}
 #hist{width:100%;height:56px;background:var(--far);border-radius:4px}
@@ -68,6 +70,7 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
 <aside>
   <div id="panel">
     <div class="modes"><button type="button" data-mode="depth">Depth map</button><button type="button" data-mode="blur">Blur</button><button type="button" data-mode="fog">Fog</button><button type="button" data-mode="light">Relight</button></div>
+    <section id="g-presets"><h2>Presets</h2><div id="presets"></div><form id="preset-form"><input type="text" id="preset-name" maxlength="40" placeholder="Name for current look" aria-label="Preset name" autocomplete="off"><button type="submit">Save</button></form><div class="bar"><button type="button" id="preset-out">Export all</button><button type="button" id="preset-in">Import</button></div><p id="preset-note" role="status"></p><input type="file" id="preset-file" accept=".json,application/json" hidden></section>
     <p id="hint"></p>
     <section id="g-wave"><h2>Animate</h2></section>
     <section id="g-depth"><h2>Colours</h2><div id="pal"></div><div class="head"><h2>Levels</h2><button type="button" id="auto">Auto</button></div><canvas id="hist" role="img" aria-label="How much of the frame is at each depth, far on the left, near on the right"></canvas></section>
@@ -104,6 +107,6 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
 <h3>Relight</h3><p>A curtain of light moves through the scene. How much a point receives depends on its depth and on how its surface faces the light, both taken from the depth map. Things nearer than the light become silhouettes. Objects do not cast shadows on each other.</p>
 <h3>Limits</h3><p>It is an estimate. Glass and reflections are the hardest cases, and very thin objects can lose detail.</p>
 <button type="button" onclick="this.closest('dialog').close()">Close</button></dialog>
-<script src="app/core.js"></script><script src="app/palettes.js"></script><script src="app/depth.js"></script><script src="app/render.js"></script><script src="app/media.js"></script><script src="app/intro.js"></script><script src="app/ui.js"></script>
+<script src="app/core.js"></script><script src="app/palettes.js"></script><script src="app/depth.js"></script><script src="app/render.js"></script><script src="app/media.js"></script><script src="app/intro.js"></script><script src="app/presets.js"></script><script src="app/ui.js"></script>
 </body>
 </html>
