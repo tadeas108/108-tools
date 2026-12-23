@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id), root = document.body, view = $('view');
   const DEF = { mode: 'depth', palette: 'grey', near: 100, far: 0, gamma: 1, invert: false, isolate: false, target: 70, range: 10, soft: 15, edge: 70, smooth: 0, amount: 45, focus: 75, focusRange: 6, fog: 45, fogStart: 10, sceneDepth: 20, fogColor: '#c9d1d8',
     wave: false, waveStyle: 'scan', waveDir: 'near', waveSpeed: .25, waveForce: 100, waveCount: 3, waveSharp: 70, waveOver: false,
-    scanTrail: 60, scanLines: true, lightAt: 50, lightGain: 100, lightTint: 25, lightWidth: 35, ambient: 4, shape: 50, lightColor: '#ffdcae', fxStyle: 'move', curve: 'even', hold: 60, curvePts: [[.5, .5]], fromD: 100, toD: 0, timing: 'loop' };
+    scanTrail: 60, scanLines: true, lightAt: 50, lightGain: 100, lightTint: 25, lightWidth: 35, ambient: 4, shape: 50, lightColor: '#ffdcae', fxStyle: 'move', ramp: 'none', rampEdit: {}, fromD: 100, toD: 0, timing: 'loop' };
   const CTL = {
     depth: [['far', 'Far limit (black)', 0, 99, 1, '%'], ['near', 'Near limit (white)', 1, 100, 1, '%'], ['gamma', 'Gamma', .2, 4, .05, ''], ['invert', 'Invert'], ['isolate', 'Isolate one depth'],
       ['target', 'Target depth', 0, 100, 1, '%', 'isolate'], ['range', 'Tolerance', 0, 50, 1, '%', 'isolate'], ['soft', 'Softness', 0, 50, 1, '%', 'isolate']],
@@ -12,7 +12,7 @@
     wave: [['wave', 'Animate'], ['waveStyle', 'Style', { scan: 'Depth scan', light: 'Light waves', flow: 'Colour flow' }, 'inDepth'], ['fxStyle', 'Style', { move: 'Move focus / fog', scan: 'Light scan', light: 'Light waves' }, 'inFx'],
       ['fromD', 'From depth (100% = back)', 0, 100, 1, '%', 'sweep'], ['toD', 'To depth (0% = front)', 0, 100, 1, '%', 'sweep'], ['waveDir', 'Direction', { near: 'Back to front', away: 'Front to back' }, 'waves'],
       ['timing', 'Timing', { loop: 'Repeat', bounce: 'There and back', once: 'Once over whole clip' }, 'wave'], ['waveSpeed', 'Speed', .05, 2, .05, ' /s', 'speed'],
-      ['curve', 'Movement', { even: 'Even', smooth: 'Smooth start and end', start: 'Longer at start', middle: 'Longer in the middle', end: 'Longer at end', ends: 'Longer at both ends', custom: 'Custom curve' }, 'wave'], ['hold', 'Time held', 0, 100, 1, '%', 'held'], ['waveForce', 'Strength', 0, 100, 1, '%', 'light'],
+       ['waveForce', 'Strength', 0, 100, 1, '%', 'light'],
       ['scanTrail', 'Trail length', 0, 100, 1, '%', 'scan'], ['waveCount', 'Number of waves', .5, 12, .5, '', 'waves'], ['waveSharp', 'Sharpness', 0, 100, 1, '%', 'light'], ['waveOver', 'Show on original picture', 'inDepth'],
       ['scanLines', 'Depth lines', 'scan']],
     light: [['lightAt', 'Light depth (100% = back)', 0, 100, 1, '%', 'still'], ['lightGain', 'Brightness (100% = original)', 0, 400, 5, '%'], ['lightWidth', 'Light width', 0, 100, 1, '%'], ['ambient', 'Original light left', 0, 100, 1, '%'], ['shape', 'Follow surfaces', 0, 100, 1, '%'], ['lightColor', 'Light colour'], ['lightTint', 'Colour strength', 0, 100, 1, '%']],
@@ -29,7 +29,8 @@
     ? k.endsWith('Color') ? `<label class="row"><span>${label}</span><input type="color" id="s-${k}"></label>` : `<label class="row check"${min ? ` data-needs="${min}"` : ''}><span>${label}</span><input type="checkbox" id="s-${k}"></label>`
     : `<div class="ctl"${needs ? ` data-needs="${needs}"` : ''}><label for="s-${k}">${label}</label><output id="o-${k}" data-u="${unit}"></output><input type="range" id="s-${k}" min="${min}" max="${max}" step="${step}"></div>`;
   for (const g in CTL) $('g-' + g).insertAdjacentHTML('beforeend', CTL[g].map(row).join(''));
-  $('s-hold').parentNode.insertAdjacentHTML('afterend', '<div data-needs="wave"><canvas id="curve" role="img" aria-label="Movement curve. Time runs left to right, the way from the start depth to the end depth runs bottom to top."></canvas><p class="tip" data-needs="custom">Drag points. Click to add one, double-click to remove. Flat parts hold the light still.</p></div>');
+  $('s-waveSpeed').parentNode.insertAdjacentHTML('afterend', `<div data-needs="wave" id="ramp"><h3>Speed ramp</h3><div id="ramps">${Object.entries(DM.ramps).map(([k, [n]]) => `<button type="button" data-r="${k}"><svg viewBox="0 0 60 34" aria-hidden="true"><path/></svg>${n}</button>`).join('')}</div>
+    <div id="rampbox"><canvas id="curve" role="img" aria-label="Speed ramp. The way from the start depth to the end depth runs left to right, speed runs bottom to top."></canvas><div class="bar"><button type="button" id="beat-add">Add beat</button><button type="button" id="beat-del">Delete beat</button><span class="sp"></span><button type="button" id="ramp-reset">Reset</button></div></div></div>`);
   $('pal').innerHTML = Object.keys(DM.palettes).map(p => `<button type="button" data-p="${p}" title="${p}" aria-label="${p} colours"></button>`).join('');
   const lutCss = p => { if (p === 'grey') return 'linear-gradient(90deg,#000,#fff)'; const s = atob(DM.lut[p]); return 'linear-gradient(90deg,' + [0, 32, 64, 96, 128, 160, 192, 224, 255].map(i => `rgb(${[0, 1, 2].map(c => s.charCodeAt(i * 3 + c))})`).join() + ')'; };
   for (const x of $('pal').children) { x.style.background = lutCss(x.dataset.p); x.onclick = () => { set.palette = x.dataset.p; sync(); }; }
@@ -42,7 +43,7 @@
     const q = p => { let c = 0; for (let i = 0; i < 400; i++) if ((c += n[i]) >= sum * p) return i / 4; return 100; };
     set.far = Math.floor(q(.01)); set.near = Math.max(set.far + 1, Math.ceil(q(.995))); sync();
   };
-  const shown = n => { const y = DM.style(set), sweep = y === 'scan' || y === 'move' || y === 'relight'; return { still: !set.wave, inDepth: y && set.mode === 'depth', inFx: y && (set.mode === 'blur' || set.mode === 'fog'), sweep, scan: y === 'scan', waves: y === 'light' || y === 'flow', light: y && y !== 'move' && y !== 'relight', speed: y && set.timing !== 'once', held: y && ['start', 'middle', 'end', 'ends'].includes(set.curve), custom: y && set.curve === 'custom' }[n] ?? set[n]; };
+  const shown = n => { const y = DM.style(set), sweep = y === 'scan' || y === 'move' || y === 'relight'; return { still: !set.wave, inDepth: y && set.mode === 'depth', inFx: y && (set.mode === 'blur' || set.mode === 'fog'), sweep, scan: y === 'scan', waves: y === 'light' || y === 'flow', light: y && y !== 'move' && y !== 'relight', speed: y && set.timing !== 'once' }[n] ?? set[n]; };
   function sync() {
     for (const k in DEF) {
       const e = $('s-' + k), o = $('o-' + k); if (!e) continue;
@@ -54,7 +55,7 @@
     for (const m of ['depth', 'blur', 'fog', 'light']) $('g-' + m).hidden = set.mode !== m;
     for (const x of $('pal').children) x.setAttribute('aria-pressed', x.dataset.p === set.palette);
     try { localStorage.setItem('depthmap2', JSON.stringify(set)); } catch { }
-    pick(); formats(); draw(); tick(); graph();
+    pick(); formats(); draw(); tick(); ramps();
   }
   const pickable = () => DM.style(set) === 'move' ? null : set.mode === 'light' ? (set.wave ? null : 'lightAt') : set.mode === 'blur' ? 'focus' : set.mode === 'depth' && set.isolate ? 'target' : null;
   function pick() { const p = pickable(); view.style.cursor = p ? 'crosshair' : ''; $('hint').textContent = p === 'focus' ? 'Click the picture to choose what stays sharp.' : p === 'lightAt' ? 'Click the picture to place the light at that depth.' : p ? 'Click the picture to choose the depth to keep.' : ''; }
@@ -65,25 +66,36 @@
     if (!r || !cur || !clip) return;
     r.depth(cur, ...range); r.render(set, 'canvas', compare ? split : -1, phase); hist(); graph();
   }
-  // Movement curve editor
-  const PAD = 10, gx = x => PAD + x * ($('curve').offsetWidth - 2 * PAD), gy = y => $('curve').offsetHeight - PAD - y * ($('curve').offsetHeight - 2 * PAD);
+  // Speed ramp editor
+  const L = 8, gx = x => L + x * ($('curve').offsetWidth - 2 * L), gy = v => 10 + (1 - v) * ($('curve').offsetHeight - 20); let beat0 = -1;
   function graph() {
-    const c = $('curve'), w = c.offsetWidth, h = c.offsetHeight; if (!w) return; const k = devicePixelRatio, x = c.getContext('2d'), f = DM.curve(set); if (c.width !== Math.round(w * k)) c.width = Math.round(w * k); if (c.height !== Math.round(h * k)) c.height = Math.round(h * k);
-    x.setTransform(k, 0, 0, k, 0, 0); x.clearRect(0, 0, w, h); x.strokeStyle = '#333'; x.lineWidth = 1; x.beginPath(); for (const v of [0, .25, .5, .75, 1]) { x.moveTo(gx(v), gy(0)); x.lineTo(gx(v), gy(1)); x.moveTo(gx(0), gy(v)); x.lineTo(gx(1), gy(v)); } x.stroke();
-    x.strokeStyle = '#ececec'; x.lineWidth = 2; x.beginPath(); for (let i = 0; i <= 120; i++) x.lineTo(gx(i / 120), gy(f(i / 120))); x.stroke();
-    x.fillStyle = '#a8a8a8'; x.font = '12px Archivo,system-ui,sans-serif'; x.fillText('To', gx(0) + 4, gy(1) + 14); x.textAlign = 'right'; x.fillText('Time', gx(1) - 4, gy(0) - 6); x.textAlign = 'left';
-    x.fillStyle = '#fff'; if (set.curve === 'custom') for (const [a, b] of set.curvePts) { x.beginPath(); x.arc(gx(a), gy(b), 6, 0, 7); x.fill(); }
-    const t = DM.time(set, phase); x.beginPath(); x.arc(gx(t), gy(f(t)), 4, 0, 7); x.fillStyle = '#ffb35c'; x.fill();
+    const c = $('curve'), w = c.offsetWidth, h = c.offsetHeight; if (!w) return; const k = devicePixelRatio, x = c.getContext('2d'), P = DM.rampPts(set), W = Math.round(w * k), H = Math.round(h * k); if (c.width !== W) c.width = W; if (c.height !== H) c.height = H;
+    const line = (y, dash, col) => { x.strokeStyle = col; x.setLineDash(dash); x.beginPath(); x.moveTo(gx(0), gy(y)); x.lineTo(gx(1), gy(y)); x.stroke(); };
+    x.setTransform(k, 0, 0, k, 0, 0); x.clearRect(0, 0, w, h); x.lineWidth = 1; x.strokeStyle = '#3a3a3a'; x.strokeRect(gx(0), gy(1), gx(1) - gx(0), gy(0) - gy(1));
+    line(.75, [7, 6], '#444'); line(.25, [7, 6], '#444'); line(.5, [], '#4a4a4a'); x.setLineDash([]);
+    x.fillStyle = '#9a9a9a'; x.font = '13px Archivo,system-ui,sans-serif'; x.fillText('10x', gx(0) + 6, gy(1) + 16); x.fillText('1x', gx(0) + 6, gy(.5) - 5); x.fillText('0.1x', gx(0) + 6, gy(0) - 7);
+    x.strokeStyle = '#ececec'; x.lineWidth = 2; x.beginPath(); for (let i = 0; i <= 200; i++) x.lineTo(gx(i / 200), gy(DM.rampLevel(P, i / 200))); x.stroke();
+    const at = gx(DM.curve(set)(DM.time(set, phase))); x.strokeStyle = '#a8a8a8'; x.lineWidth = 1.5; x.beginPath(); x.moveTo(at, gy(1)); x.lineTo(at, gy(0)); x.stroke();
+    x.strokeStyle = '#fff'; x.lineWidth = 2.5; P.forEach(([a, b], i) => { x.beginPath(); x.arc(gx(a), gy(b), 7, 0, 7); x.fillStyle = i === beat0 ? '#fff' : '#0c0c0c'; x.fill(); x.stroke(); });
+    if (P[beat0]) { const v = 10 ** (2 * P[beat0][1] - 1), t = (v < 1 ? v.toFixed(2) : v.toFixed(1)) + 'x', a = Math.min(gx(1) - 22, Math.max(gx(0) + 60, gx(P[beat0][0]))), y = gy(P[beat0][1]); x.fillStyle = '#fff'; x.font = '600 14px Archivo,system-ui,sans-serif'; x.textAlign = 'center'; x.fillText(t, a, y < 34 || P[beat0][1] < .5 && y + 24 < h - 6 ? y + 24 : y - 14); x.textAlign = 'left'; }
+  }
+  function ramps() {
+    if (!DM.ramps[set.ramp]) set.ramp = 'none';
+    for (const e of $('ramps').children) { const P = DM.rampPts({ ...set, ramp: e.dataset.r }); let d = ''; for (let i = 0; i <= 40; i++) d += `${i ? 'L' : 'M'}${3 + i * 1.35} ${(31 - 28 * DM.rampLevel(P, i / 40)).toFixed(1)}`; e.firstChild.firstChild.setAttribute('d', d); e.setAttribute('aria-pressed', e.dataset.r === set.ramp); }
+    $('rampbox').hidden = set.ramp === 'none'; $('beat-del').disabled = !(beat0 > 0 && beat0 < DM.rampPts(set).length - 1); $('ramp-reset').disabled = !set.rampEdit[set.ramp]; graph();
   }
   {
-    const c = $('curve'); let held = -1;
-    const pos = e => { const q = c.getBoundingClientRect(); return [(e.clientX - q.left - PAD) / (q.width - 2 * PAD), 1 - (e.clientY - q.top - PAD) / (q.height - 2 * PAD)]; };
-    const near = e => { const q = c.getBoundingClientRect(); return set.curvePts.findIndex(([a, b]) => Math.hypot(gx(a) - (e.clientX - q.left), gy(b) - (e.clientY - q.top)) < 16); };
-    const own = () => { if (set.curve === 'custom') return; const f = DM.curve(set); set.curvePts = DM.curveKeys(set).map(x => [x, f(x)]); set.curve = 'custom'; };
-    c.onpointerdown = e => { own(); held = near(e); if (held < 0 && set.curvePts.length < 10) { const [x, y] = pos(e); if (x > .02 && x < .98 && set.curvePts.every(p => Math.abs(p[0] - x) > .025)) { set.curvePts = [...set.curvePts, [x, Math.min(1, Math.max(0, y))]].sort((p, q) => p[0] - q[0]); held = near(e); } } c.setPointerCapture(e.pointerId); sync(); };
-    c.onpointermove = e => { if (held < 0) return; const [x, y] = pos(e), P = set.curvePts, lo = (P[held - 1]?.[0] ?? 0) + .02, hi = (P[held + 1]?.[0] ?? 1) - .02; set.curvePts = P.map((p, i) => i === held ? [Math.min(hi, Math.max(lo, x)), Math.min(1, Math.max(0, y))] : p); sync(); };
-    c.onpointerup = c.onpointercancel = () => { held = -1; };
-    c.ondblclick = e => { const i = near(e); if (i >= 0) { set.curvePts = set.curvePts.filter((_, j) => j !== i); sync(); } };
+    const c = $('curve'), put = P => { set.rampEdit = { ...set.rampEdit, [set.ramp]: P }; }, lim = v => Math.min(1, Math.max(0, v));
+    const add = (x, v) => { const P = DM.rampPts(set); if (P.length > 11 || x < .02 || x > .98 || P.some(p => Math.abs(p[0] - x) < .02)) return; const Q = [...P, [x, v ?? DM.rampLevel(P, x)]].sort((a, b) => a[0] - b[0]); beat0 = Q.findIndex(p => p[0] === x); put(Q); };
+    let down = false;
+    for (const e of $('ramps').children) e.onclick = () => { set.ramp = e.dataset.r; beat0 = -1; sync(); };
+    c.onpointerdown = e => { const q = c.getBoundingClientRect(), mx = e.clientX - q.left, my = e.clientY - q.top; beat0 = DM.rampPts(set).findIndex(([a, b]) => Math.hypot(gx(a) - mx, gy(b) - my) < 18); down = beat0 >= 0; if (down) c.setPointerCapture(e.pointerId); ramps(); };
+    c.onpointermove = e => { if (!down) return; const q = c.getBoundingClientRect(), P = DM.rampPts(set), end = beat0 === 0 || beat0 === P.length - 1, x = (e.clientX - q.left - L) / (q.width - 2 * L), v = 1 - (e.clientY - q.top - 10) / (q.height - 20); put(P.map((p, i) => i !== beat0 ? p : [end ? p[0] : Math.min(P[i + 1][0] - .02, Math.max(P[i - 1][0] + .02, x)), lim(v)])); sync(); };
+    c.onpointerup = c.onpointercancel = () => { down = false; };
+    c.ondblclick = e => { if (beat0 >= 0) return; const q = c.getBoundingClientRect(); add((e.clientX - q.left - L) / (q.width - 2 * L)); sync(); };
+    $('beat-add').onclick = () => { let x = DM.curve(set)(DM.time(set, phase)); const P = DM.rampPts(set); if (x < .02 || x > .98 || P.some(p => Math.abs(p[0] - x) < .02)) { let g = 0; for (let i = 1; i < P.length; i++) if (P[i][0] - P[i - 1][0] > g) { g = P[i][0] - P[i - 1][0]; x = (P[i][0] + P[i - 1][0]) / 2; } } add(x); sync(); };
+    $('beat-del').onclick = () => { const i = beat0; beat0 = -1; put(DM.rampPts(set).filter((_, j) => j !== i)); sync(); };
+    $('ramp-reset').onclick = () => { const o = { ...set.rampEdit }; delete o[set.ramp]; set.rampEdit = o; beat0 = -1; sync(); };
   }
   const span = () => clip.video ? clip.end(b) - clip.frames[a].t : +$('length').value;
   /** Live waves while paused or on a photo. During playback the phase follows the video, exactly as in the export. */

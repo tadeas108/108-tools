@@ -5,29 +5,27 @@ DM.palettes = { grey: 0, inferno: 1, turbo: 2, viridis: 3, magma: 4 };
 DM.style = s => !s.wave ? null : s.mode === 'light' ? 'relight' : s.mode === 'depth' ? s.waveStyle : s.fxStyle;
 /** Phase counts turns: repeating, or 0..1 once over the whole clip. */
 DM.phase = (s, t, total) => s.timing === 'once' ? Math.min(1, t / total) : t * s.waveSpeed;
-/** Smooth curve through [time, position] points that never overshoots (monotone cubic, Fritsch-Carlson). */
-DM.spline = P => {
-  const n = P.length - 1, S = [], M = [];
-  for (let i = 0; i < n; i++) S.push((P[i + 1][1] - P[i][1]) / (P[i + 1][0] - P[i][0]));
-  for (let i = 0; i <= n; i++) M.push(i === 0 ? S[0] : i === n ? S[n - 1] : S[i - 1] * S[i] <= 0 ? 0 : 2 * S[i - 1] * S[i] / (S[i - 1] + S[i]));
-  return x => {
-    x = Math.min(1, Math.max(0, x)); let i = 0; while (i < n - 1 && x > P[i + 1][0]) i++;
-    const h = P[i + 1][0] - P[i][0], t = (x - P[i][0]) / h, u = 1 - t;
-    return P[i][1] * (1 + 2 * t) * u * u + M[i] * h * t * u * u + P[i + 1][1] * t * t * (3 - 2 * t) - M[i + 1] * h * t * t * u;
-  };
+/** Speed ramps. Points are [place on the way 0..1, speed level 0..1]; level .5 is 1x, 0 is 0.1x, 1 is 10x. */
+DM.ramps = {
+  none: ['None', [[0, .5], [1, .5]]],
+  custom: ['Custom', [[0, .5], [.25, .5], [.5, .5], [.75, .5], [1, .5]]],
+  montage: ['Montage', [[0, .48], [.12, .48], [.45, .86], [.6, .12], [.78, .5], [1, .5]]],
+  hero: ['Hero', [[0, .5], [.3, .85], [.42, .16], [.6, .16], [.72, .85], [1, .5]]],
+  bullet: ['Bullet', [[0, .87], [.36, .87], [.46, .14], [.56, .14], [.66, .87], [1, .87]]],
+  jump: ['Jump cut', [[0, .3], [.36, .3], [.5, .95], [.64, .3], [1, .3]]],
+  flashin: ['Flash in', [[0, .88], [.4, .88], [.62, .3], [1, .3]]],
+  flashout: ['Flash out', [[0, .3], [.38, .3], [.6, .88], [1, .88]]],
 };
-/** Movement curve: time 0..1 -> way travelled 0..1. "Time held" first slows the light down, then stops it for longer. */
-DM.curveKeys = s => { const T = Math.max(.06, s.hold / 100 * .75); return { start: [T], middle: [.5 - T / 2, .5 + T / 2], end: [1 - T], ends: [T / 2, 1 - T / 2] }[s.curve] || []; };
+DM.rampPts = s => s.rampEdit[s.ramp] || (DM.ramps[s.ramp] || DM.ramps.none)[1];
+DM.rampLevel = (P, x) => { let i = 0; while (i < P.length - 2 && x > P[i + 1][0]) i++; const t = Math.min(1, Math.max(0, (x - P[i][0]) / (P[i + 1][0] - P[i][0]))); return P[i][1] + (P[i + 1][1] - P[i][1]) * t * t * (3 - 2 * t); };
+/** Time 0..1 -> way travelled 0..1. Time spent at a place is 1 / speed there; the total time stays the same. */
 DM.curve = s => {
-  const key = [s.curve, s.hold, s.curvePts].join('|'); if (DM.curve.key === key) return DM.curve.fn;
-  let fn = x => x;
-  if (s.curve === 'smooth') fn = x => x * x * (3 - 2 * x);
-  else if (s.curve === 'custom') fn = DM.spline([[0, 0], ...s.curvePts, [1, 1]]);
-  else if (s.curve !== 'even') {
-    const y = { start: [0], middle: [.5, .5], end: [1], ends: [0, 1] }[s.curve], f = DM.spline([[0, 0], ...DM.curveKeys(s).map((x, i) => [x, y[i]]), [1, 1]]), k = Math.min(1, s.hold / 40);
-    fn = x => x + (f(x) - x) * k;
-  }
-  DM.curve.key = key; return DM.curve.fn = fn;
+  const P = DM.rampPts(s), key = P.join('|'); if (DM.curve.key === key) return DM.curve.fn;
+  const N = 1000, T = new Float64Array(N + 1); for (let i = 0; i < N; i++) T[i + 1] = T[i] + 10 ** (1 - 2 * DM.rampLevel(P, (i + .5) / N));
+  DM.curve.key = key; return DM.curve.fn = t => {
+    const v = Math.min(1, Math.max(0, t)) * T[N]; let a = 0, b = N; while (b - a > 1) { const m = a + b >> 1; if (T[m] <= v) a = m; else b = m; }
+    return (a + (v - T[a]) / (T[b] - T[a])) / N;
+  };
 };
 DM.time = (s, phase) => { if (s.timing === 'once') return Math.min(1, phase); const p = phase - Math.floor(phase); return s.timing === 'bounce' ? 1 - Math.abs(2 * p - 1) : p; };
 DM.turn = (s, phase) => DM.curve(s)(DM.time(s, phase));

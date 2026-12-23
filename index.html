@@ -40,7 +40,8 @@ section{display:grid;gap:8px}section>h2{font-size:15px;font-weight:600}.head{dis
 select{min-height:38px;padding:0 8px;border:0;border-radius:6px;background:var(--desk);width:100%}
 input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:#fff}input[type=color]{width:56px;height:32px;padding:2px;border:0;border-radius:6px;background:var(--desk)}
 #pal{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}#pal button{min-height:30px;padding:0}#pal button[aria-pressed=true]{outline:2px solid #fff;outline-offset:2px}
-#curve{display:block;width:100%;height:130px;background:var(--far);border-radius:4px;cursor:crosshair;touch-action:none}.tip{margin-top:6px;color:var(--mid);font-size:14px}
+#ramp h3{margin:4px 0 8px;font-size:15px;font-weight:600}#ramps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}#ramps button{display:grid;justify-items:center;gap:2px;padding:6px 2px;font-size:13px}#ramps svg{width:100%;height:30px}#ramps path{fill:none;stroke:currentColor;stroke-width:2}#ramps button[aria-pressed=true]{background:var(--desk)!important;color:var(--near)!important;outline:2px solid var(--near)}
+#curve{display:block;width:100%;height:190px;margin:10px 0 8px;background:var(--far);border-radius:4px;touch-action:none;cursor:pointer}#rampbox button{min-height:34px;padding:0 10px;font-size:14px}
 #hist{width:100%;height:56px;background:var(--far);border-radius:4px}
 #hint{color:var(--mid);min-height:auto}#hint:empty{display:none}
 #act{padding:14px 16px;display:grid;gap:10px;background:var(--desk)}#act select{background:var(--wall)}
