@@ -1,0 +1,166 @@
+'use strict';
+// Opening files, reading exact frames, exporting.
+DM.canvas = (w, h) => new OffscreenCanvas(w, h);
+
+DM.open = async file => {
+  if (/^image\//.test(file.type) || /\.(jpe?g|png|webp)$/i.test(file.name)) {
+    let bmp; try { bmp = await createImageBitmap(file); } catch { throw new Error('This picture could not be read. JPEG, PNG and WebP work.'); }
+    return new Clip(file, { image: bmp, width: bmp.width, height: bmp.height, frames: [{ t: 0, d: 0 }] });
+  }
+  const M = Mediabunny, input = new M.Input({ formats: M.ALL_FORMATS, source: new M.BlobSource(file) });
+  let track; try { track = await input.getPrimaryVideoTrack(); } catch { throw new Error('This file is not a video or picture the app can read. Use MP4, MOV or JPEG.'); }
+  if (!track) throw new Error('There is no video in this file.');
+  if (!await track.canDecode()) throw new Error(`Your browser cannot play this video codec (${await track.getCodecParameterString() || await track.getCodec() || 'an older type'}). Convert it to H.264 or ProRes and try again.`);
+  const frames = [];
+  for await (const p of new M.EncodedPacketSink(track).packets(undefined, undefined, { metadataOnly: true })) if (p.timestamp > -1e-4) frames.push({ t: p.timestamp, d: p.duration });
+  if (!frames.length) throw new Error('There are no frames in this video.');
+  frames.sort((a, b) => a.t - b.t);
+  const rate = await track.computeFrameRateMetrics();
+  return new Clip(file, { input, track, frames, sink: new M.VideoSampleSink(track), audio: await input.getPrimaryAudioTrack(), cfr: rate.underlyingFrameRate, fps: rate.bestGuessFrameRate, width: await track.getDisplayWidth(), height: await track.getDisplayHeight() });
+};
+
+class Clip {
+  constructor(file, o) { Object.assign(this, { file, name: file.name.replace(/\.[^.]+$/, ''), cache: new Map(), depths: [] }, o); this.video = !o.image; }
+  end(i) { const f = this.frames[i], n = this.frames[i + 1]; return n ? n.t : f.t + (f.d || 1 / (this.fps || 30)); }
+  draw(src, c) {
+    const x = c.getContext('2d'); x.imageSmoothingQuality = 'high';
+    if (this.image) x.drawImage(this.image, 0, 0, c.width, c.height); else src.draw(x, 0, 0, c.width, c.height);
+    return c;
+  }
+  async still(i, c) {
+    if (this.image) return this.draw(null, c);
+    const s = await this.sink.getSample(this.frames[i].t + 1e-5);
+    if (!s) throw new Error('A frame could not be decoded.');
+    this.draw(s, c); s.close(); return c;
+  }
+  /** Decoded samples for frames a..b, exactly one per frame even if the decoder drops or repeats one. */
+  async *samples(a, b) {
+    const it = this.sink.samples(this.frames[a].t + 1e-5, this.end(b) - 1e-5);
+    let i = a, held = null;
+    try {
+      for await (const s of it) {
+        while (i < b && held && s.timestamp > this.frames[i].t + 1e-4) yield [i++, held];
+        held?.close(); held = s;
+        if (i <= b && Math.abs(s.timestamp - this.frames[i].t) < 1e-4) yield [i++, s];
+      }
+      while (i <= b && held) yield [i++, held];
+    } finally { held?.close(); await it.return?.(); }
+  }
+  // Depth is kept as 16-bit frames in Blobs, which the browser moves to disk when memory gets tight.
+  keep(i, data, w, h) {
+    let lo = Infinity, hi = -Infinity; for (const v of data) { if (v < lo) lo = v; if (v > hi) hi = v; }
+    const u = new Uint16Array(data.length), k = 65535 / Math.max(hi - lo, 1e-9), hist = new Uint32Array(256);
+    for (let j = 0; j < u.length; j++) { u[j] = (data[j] - lo) * k + .5; }
+    for (let j = 0; j < u.length; j += 5) hist[u[j] >> 8]++;
+    this.depths[i] = { blob: new Blob([u]), w, h, lo, hi, hist };
+  }
+  async depth(i) {
+    const m = this.depths[i]; if (!m) return null;
+    let d = this.cache.get(i);
+    if (!d || d.m !== m) { d = { m, w: m.w, h: m.h, lo: m.lo, hi: m.hi, hist: m.hist, data: new Uint16Array(await m.blob.arrayBuffer()) }; this.cache.set(i, d); if (this.cache.size > 24) this.cache.delete(this.cache.keys().next().value); }
+    return d;
+  }
+  range(a = 0, b = this.frames.length - 1) { let lo = Infinity, hi = -Infinity; for (let i = a; i <= b; i++) { const d = this.depths[i]; if (d) { lo = Math.min(lo, d.lo); hi = Math.max(hi, d.hi); } } return [lo, hi]; }
+  close() { this.image?.close(); this.input?.dispose(); this.cache.clear(); this.depths = []; }
+}
+
+DM.analyse = async (clip, a, b, base, signal, progress) => {
+  let [w, h] = DM.engine.size(clip.width, clip.height, base);
+  const s = Math.min(1, 2.2 * Math.max(w, h) / Math.max(clip.width, clip.height)), c = DM.canvas(Math.round(clip.width * s), Math.round(clip.height * s));
+  const it = clip.samples(a, b), fresh = [];
+  try {
+    await DM.engine.clip(b - a + 1, w, h, async () => { const r = await it.next(); if (r.done) throw new Error('The video ended earlier than expected.'); return clip.draw(r.value[1], c); },
+      (i, d) => { fresh.push([a + i, d.length]); store.keep(a + i, d, w, h); }, signal, progress);
+  } finally { await it.return(); }
+};
+const store = { keep: (...x) => store.clip.keep(...x) };
+DM.analyseInto = (clip, ...rest) => { store.clip = clip; clip.depths = []; clip.cache.clear(); return DM.analyse(clip, ...rest); };
+
+DM.isGrey = s => s.mode === 'depth' && s.palette === 'grey' && !(s.wave && s.waveOver);
+
+/** Photo -> animation: whole number of waves, so the clip loops without a jump. */
+async function* loop(o) {
+  const n = Math.round(o.length * 30), turns = o.settings.waveSpeed ? Math.max(1, Math.round(o.settings.waveSpeed * o.length)) : 0;
+  for (let k = 0; k < n; k++) yield [k, null, k / n * turns];
+}
+
+/** o: {clip, a, b, W, H, format, quality, audio, settings, range:[lo,hi]} -> {name, size} or null if cancelled in the dialog */
+DM.export = async (o, signal, progress) => {
+  const { clip, a, b, W, H, format, settings: s } = o, M = Mediabunny, grey = DM.isGrey(s), moving = !clip.video;
+  const type = { mp4: 'video/mp4', mov: 'video/quicktime', zip: 'application/zip', png16: 'image/png', png8: 'image/png', jpg: 'image/jpeg' }[format], ext = { png16: 'png', png8: 'png' }[format] || format;
+  const tag = { depth: 'depth', blur: 'blur', fog: 'fog' }[s.mode], file = `${clip.name}_${tag}.${ext}`;
+  const save = await DM.openSave(file, type); if (!save) return null;
+  const dev = DM.engine.device, still = ext === 'png' || ext === 'jpg', view = still || format === 'zip' ? DM.canvas(W, H) : null;
+  const r = new DM.Renderer(dev, view), c = DM.canvas(W, H), set = { ...s, final: true };
+  const picture = async (i, phase) => {
+    r.depth(await clip.depth(i), ...o.range);
+    if (grey && (format === 'png16' || format === 'zip')) { r.render(set, 'grey', -1, phase); const q = await r.bytes('be16'); return DM.png16(q.data, W, H, q.stride); }
+    r.render(set, 'canvas', -1, phase); return view.convertToBlob({ type: ext === 'jpg' ? 'image/jpeg' : 'image/png', quality: .95 });
+  };
+  let output, zip, size = 0;
+  try {
+    if (still) {
+      await clip.still(a, c); r.frame(c); const blob = await picture(a, o.phase); size = blob.size;
+      if (save.stream) { await save.stream.write(blob); await save.stream.close(); } else await DM.download(file, blob);
+      return { name: save.name, size };
+    }
+    const parts = [], count = moving ? Math.round(o.length * 30) : b - a + 1, t0 = clip.frames[a].t; let done = 0;
+    const phaseAt = i => (clip.frames[i].t - t0) * s.waveSpeed, frames = moving ? loop(o) : clip.samples(a, b);
+    if (moving) { await clip.still(0, c); r.frame(c); }
+    if (format === 'zip') {
+      zip = new DM.Zip(async x => { size += x.length; if (save.stream) await save.stream.write(x); else parts.push(new Blob([x])); });
+      const pad = Math.max(5, String(count).length);
+      for await (const [i, smp, ph] of frames) {
+        signal.throwIfAborted(); if (!moving) r.frame(clip.draw(smp, c));
+        await zip.add(`${clip.name}_${tag}_${String(i - a + 1).padStart(pad, '0')}.png`, await picture(moving ? 0 : i, moving ? ph : phaseAt(i))); progress(++done / count);
+      }
+      await zip.end(); if (save.stream) await save.stream.close(); else await DM.download(file, new Blob(parts, { type }));
+      return { name: save.name, size };
+    }
+    const fps = clip.fps || 30, bitrate = Math.round(Math.min(2e8, Math.max(2e6, W * H * fps * { small: .06, high: .16, max: .4 }[o.quality]))), quality = new M.Quality({ bitrate });
+    if (!await M.canEncodeVideo('avc', { width: W, height: H, frameRate: fps, quality })) throw new Error('This computer cannot encode H.264 at this size. Choose a smaller size or the PNG sequence.');
+    const target = save.stream ? new M.StreamTarget(save.stream) : new M.BufferTarget();
+    target.on('write', e => { size = Math.max(size, e.end); });
+    output = new M.Output({ format: new (format === 'mov' ? M.MovOutputFormat : M.Mp4OutputFormat)({ fastStart: save.stream ? false : 'in-memory' }), target });
+    const video = new M.VideoSampleSource({ codec: 'avc', quality, keyFrameInterval: 1 });
+    output.addVideoTrack(video, moving ? { frameRate: 30 } : clip.cfr ? { frameRate: clip.cfr } : {});
+    const sound = o.audio && clip.audio ? await audioTrack(clip, output, t0, clip.end(b)) : null;
+    await output.start();
+    const audio = sound?.() ?? Promise.resolve(); audio.catch(() => { });
+    const broken = new Promise((_, no) => audio.catch(no)); broken.catch(() => { });        // the muxer would wait forever for a failed sound track
+    const cs = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false }, wait = [];
+    const flush = async () => { const [i, p] = wait.shift(), q = await p, f = moving ? { t: t0 + i / 30 } : clip.frames[i], end = moving ? t0 + (i + 1) / 30 : clip.end(i); const v = new M.VideoSample(q.data, { format: 'I420', codedWidth: W, codedHeight: H, layout: q.layout, timestamp: f.t - t0, duration: end - f.t, colorSpace: cs }); try { await Promise.race([video.add(v), broken]); } finally { v.close(); } progress(++done / count); };
+    for await (const [i, smp, ph] of frames) {
+      signal.throwIfAborted(); if (!moving) r.frame(clip.draw(smp, c)); r.depth(await clip.depth(moving ? 0 : i), ...o.range); r.render(set, 'out', -1, moving ? ph : phaseAt(i)); wait.push([i, r.bytes('i420')]);
+      if (wait.length > 2) await flush();
+    }
+    while (wait.length) await flush();
+    video.close(); await audio; await output.finalize();
+    if (!save.stream) await DM.download(file, new Blob([target.buffer], { type }));
+    return { name: save.name, size };
+  } catch (e) {
+    if (output && output.state !== 'finalized') await output.cancel().catch(() => { }); else if (save.stream && !output) await save.stream.abort?.().catch(() => { });
+    throw e;
+  } finally { await dev.queue.onSubmittedWorkDone(); r.destroy(); }
+};
+
+/** Copies the original sound untouched when the container allows it, otherwise encodes AAC. */
+async function audioTrack(clip, output, t0, t1) {
+  const M = Mediabunny, tr = clip.audio, codec = await tr.getCodec();
+  const aac = { numberOfChannels: await tr.getNumberOfChannels(), sampleRate: await tr.getSampleRate(), quality: new M.Quality({ bitrate: 192e3 }) };
+  const rawInMp4 = codec?.startsWith('pcm') && output.format instanceof M.Mp4OutputFormat && await M.canEncodeAudio('aac', aac);                // allowed, but few players support it
+  if (codec && !rawInMp4 && output.format.getSupportedAudioCodecs().includes(codec)) {
+    const src = new M.EncodedAudioPacketSource(codec), sink = new M.EncodedPacketSink(tr), decoderConfig = await tr.getDecoderConfig(); output.addAudioTrack(src);
+    return async () => {
+      let first = true;
+      for await (const p of sink.packets(await sink.getPacket(t0) ?? undefined)) {
+        if (p.timestamp >= t1) break; if (p.timestamp < t0 - 1e-4) continue;
+        await src.add(p.clone({ timestamp: Math.max(0, p.timestamp - t0) }), first ? { decoderConfig } : undefined); first = false;
+      }
+      src.close();
+    };
+  }
+  if (!await tr.canDecode()) return null;
+  const src = new M.AudioSampleSource({ codec: 'aac', quality: aac.quality }); output.addAudioTrack(src);
+  return async () => { for await (const s of new M.AudioSampleSink(tr).samples(t0, t1)) { if (s.timestamp >= t0 - 1e-4) { s.setTimestamp(Math.max(0, s.timestamp - t0)); await src.add(s); } s.close(); } src.close(); };
+}

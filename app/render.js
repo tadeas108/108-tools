@@ -1,0 +1,221 @@
+'use strict';
+// Turns a frame plus its depth into the final picture on the GPU.
+DM.palettes = { grey: 0, inferno: 1, turbo: 2, viridis: 3, magma: 4 };
+DM.Renderer = class {
+  constructor(dev, canvas) {
+    this.dev = dev; this.canvas = canvas; this.tex = {}; this.pipes = {};
+    if (canvas) { this.ctx = canvas.getContext('webgpu'); this.format = navigator.gpu.getPreferredCanvasFormat(); this.ctx.configure({ device: dev, format: this.format, alphaMode: 'opaque' }); }
+    this.uni = dev.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.smp = dev.createSampler({ magFilter: 'linear', minFilter: 'linear' });
+    this.mod = dev.createShaderModule({ code: DM.wgsl });
+    const lut = new Uint8Array(256 * 5 * 4).fill(255);
+    for (let i = 0; i < 256; i++) lut.fill(i, i * 4, i * 4 + 3);
+    ['inferno', 'turbo', 'viridis', 'magma'].forEach((n, r) => { const s = atob(DM.lut[n]); for (let i = 0; i < 256; i++) for (let c = 0; c < 3; c++) lut[((r + 1) * 256 + i) * 4 + c] = s.charCodeAt(i * 3 + c); });
+    this.tex.pal = this.make('pal', 256, 5, 'rgba8unorm');
+    dev.queue.writeTexture({ texture: this.tex.pal }, lut, { bytesPerRow: 1024 }, [256, 5]);
+  }
+  make(name, w, h, format) {
+    const t = this.tex[name];
+    if (t && t.width === w && t.height === h) return t;
+    t?.destroy();
+    return this.tex[name] = this.dev.createTexture({ size: [w, h], format, usage: GPUTextureUsage.TEXTURE_BINDING | GPUTextureUsage.COPY_DST | GPUTextureUsage.RENDER_ATTACHMENT });
+  }
+  frame(canvas) {
+    this.W = canvas.width; this.H = canvas.height;
+    this.dev.queue.copyExternalImageToTexture({ source: canvas }, { texture: this.make('src', this.W, this.H, 'rgba8unorm') }, [this.W, this.H]);
+  }
+  /** `d` = {data:Uint16Array, w, h, lo, hi}; min/max = range of the whole clip. */
+  depth(d, min, max) {
+    this.w = d.w; this.h = d.h;
+    this.dev.queue.writeTexture({ texture: this.make('dep', d.w, d.h, 'r16uint') }, d.data, { bytesPerRow: d.w * 2 }, [d.w, d.h]);
+    const r = Math.max(max - min, 1e-9); this.scale = (d.hi - d.lo) / 65535 / r; this.bias = (d.lo - min) / r;
+  }
+  pass(enc, entry, target, format, binds) {
+    const p = this.pipes[entry + format] ??= this.dev.createRenderPipeline({ layout: 'auto', vertex: { module: this.mod, entryPoint: 'vs' }, fragment: { module: this.mod, entryPoint: entry, targets: [].concat(format).map(format => ({ format })) } });
+    const t = this.tex, res = { 0: { buffer: this.uni }, 1: this.smp }, names = { 2: 'src', 3: 'dep', 4: 'guide', 5: 'd', 6: 'd2', 7: 'half', 8: 'far', 9: 'near', 10: 'pal' };
+    const g = this.dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: binds.map(b => ({ binding: b, resource: res[b] || t[names[b]].createView() })) });
+    const q = enc.beginRenderPass({ colorAttachments: [].concat(target).map(view => ({ view: view.createView?.() ?? view, loadOp: 'clear', storeOp: 'store' })) });
+    q.setPipeline(p); q.setBindGroup(0, g); q.draw(3); q.end();
+  }
+  /** s = settings; target: 'canvas' | 'out' (rgba16float) | 'grey' (r32float) */
+  render(s, target = 'canvas', split = -1, phase = 0) {
+    const { W, H, dev } = this, blur = s.mode === 'blur', lin = c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
+    const smooth = s.smooth / 100 * .02 * H, fog = [1, 3, 5].map(i => lin(parseInt(s.fogColor.slice(i, i + 2), 16) / 255));
+    const near = Math.max(s.near, s.far + 1) / 100, far = s.far / 100;
+    dev.queue.writeBuffer(this.uni, 0, new Float32Array([W, H, this.w, this.h, this.scale, this.bias, near, far, 1 / s.gamma, +s.invert, +s.isolate, s.target / 100,
+      s.range / 100, s.soft / 100, s.edge / 100, { depth: 0, blur: 1, fog: 2 }[s.mode], DM.palettes[s.palette], split, target === 'canvas' ? 1 : 0, s.focus / 100,
+      s.focusRange / 100, s.amount / 100 * .09 * H, .045 * H, target === 'canvas' && !s.final ? 110 : 260, s.fog / 100 * 6, s.fogStart / 100, s.sceneDepth, smooth, ...fog, 0,
+      s.wave && s.mode === 'depth' ? s.waveForce / 100 : 0, s.waveCount, (phase % 1) * (s.waveDir === 'near' ? -1 : 1), 1 + (s.waveSharp / 100) ** 2 * 40, s.waveStyle === 'flow' ? 1 : 0, +s.waveOver, 0, 0]));
+    this.make('guide', this.w, this.h, 'rgba8unorm'); this.make('d', W, H, 'r32float');
+    const e = dev.createCommandEncoder(), T = this.tex;
+    this.pass(e, 'guide', T.guide, 'rgba8unorm', [0, 1, 2]);
+    this.pass(e, 'refine', T.d, 'r32float', [0, 2, 3, 4]);
+    if (smooth > .3) { this.make('d2', W, H, 'r32float'); this.pass(e, 'smoothX', T.d2, 'r32float', [0, 5]); this.pass(e, 'smoothY', T.d, 'r32float', [0, 6]); }
+    if (blur) {
+      const hw = Math.ceil(W / 2), hh = Math.ceil(H / 2);
+      for (const n of ['half', 'far', 'near']) this.make(n, hw, hh, 'rgba16float');
+      this.pass(e, 'halve', T.half, 'rgba16float', [0, 2, 5]);
+      this.pass(e, 'gather', [T.far, T.near], ['rgba16float', 'rgba16float'], [0, 7]);
+    }
+    const out = target === 'canvas' ? this.ctx.getCurrentTexture() : this.make(target, W, H, target === 'grey' ? 'r32float' : 'rgba16float');
+    if (target === 'grey') this.pass(e, 'grey', out, 'r32float', [0, 5]);
+    else this.pass(e, blur ? 'finalBlur' : 'finalPic', out, target === 'canvas' ? this.format : 'rgba16float', blur ? [0, 1, 2, 5, 8, 9] : [0, 2, 5, 10]);
+    dev.queue.submit([e.finish()]);
+  }
+  /** Pack the last render into bytes: 'i420' (BT.709, video range) or 'be16' (big-endian grey). */
+  async bytes(kind) {
+    const { W, H, dev } = this, i420 = kind === 'i420', y = i420 ? Math.ceil(W / 4) * 4 : Math.ceil(W / 2) * 4, c = Math.ceil(W / 8) * 4;
+    const size = i420 ? y * H + c * H : y * H;
+    const st = dev.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC }), rd = dev.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const src = this.tex[i420 ? 'out' : 'grey'].createView(), e = dev.createCommandEncoder(), q = e.beginComputePass();
+    for (const [entry, gx, gy] of i420 ? [['luma', y / 4, H], ['chroma', c / 4, H / 2]] : [['be16', y / 4, H]]) {
+      const p = this.pipes[entry] ??= dev.createComputePipeline({ layout: 'auto', compute: { module: this.mod, entryPoint: entry } });
+      q.setPipeline(p);
+      q.setBindGroup(0, dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 0, resource: { buffer: this.uni } }, { binding: 11, resource: src }, { binding: 12, resource: { buffer: st } }] }));
+      q.dispatchWorkgroups(Math.ceil(gx / 8), Math.ceil(gy / 8));
+    }
+    q.end(); e.copyBufferToBuffer(st, 0, rd, 0, size); dev.queue.submit([e.finish()]);
+    await rd.mapAsync(GPUMapMode.READ);
+    const data = new Uint8Array(rd.getMappedRange().slice(0)); rd.destroy(); st.destroy();
+    return i420 ? { data, layout: [{ offset: 0, stride: y }, { offset: y * H, stride: c }, { offset: y * H + c * H / 2, stride: c }] } : { data, stride: y };
+  }
+  destroy() { for (const k in this.tex) this.tex[k].destroy(); this.uni.destroy(); }
+};
+
+DM.wgsl = `
+struct P { size:vec2f, low:vec2f, scale:f32, bias:f32, near:f32, far:f32, gamma:f32, invert:f32, iso:f32, aim:f32, tol:f32, soft:f32, edge:f32, mode:f32,
+  pal:f32, split:f32, dither:f32, focus:f32, range:f32, k:f32, cap:f32, taps:f32, fog:f32, fogStart:f32, ratio:f32, smo:f32, fogColor:vec3f, pad:f32,
+  wave:f32, waves:f32, phase:f32, sharp:f32, flow:f32, over:f32, pad2:vec2f };
+@group(0) @binding(0) var<uniform> p:P;
+@group(0) @binding(1) var smp:sampler;
+@group(0) @binding(2) var src:texture_2d<f32>;
+@group(0) @binding(3) var dep:texture_2d<u32>;
+@group(0) @binding(4) var guideT:texture_2d<f32>;
+@group(0) @binding(5) var dT:texture_2d<f32>;
+@group(0) @binding(6) var d2T:texture_2d<f32>;
+@group(0) @binding(7) var halfT:texture_2d<f32>;
+@group(0) @binding(8) var farT:texture_2d<f32>;
+@group(0) @binding(9) var nearT:texture_2d<f32>;
+@group(0) @binding(10) var palT:texture_2d<f32>;
+@group(0) @binding(11) var inT:texture_2d<f32>;
+@group(0) @binding(12) var<storage,read_write> bytes:array<u32>;
+
+@vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f { return vec4f(f32(i&1u)*4.-1., f32(i>>1u)*4.-1., 0., 1.); }
+fn toLin(c:vec3f)->vec3f { return select(pow((c+.055)/1.055, vec3f(2.4)), c/12.92, c<=vec3f(.04045)); }
+fn toSrgb(c:vec3f)->vec3f { let x=clamp(c,vec3f(0.),vec3f(1.)); return select(1.055*pow(x,vec3f(1./2.4))-.055, x*12.92, x<=vec3f(.0031308)); }
+fn noise(q:vec2f)->f32 { return fract(52.9829189*fract(dot(q,vec2f(.06711056,.00583715)))); }
+
+// Small copy of the picture at depth-map size: the colour guide for edge-aware upsampling.
+@fragment fn guide(@builtin(position) q:vec4f)->@location(0) vec4f {
+  let n=vec2i(clamp(ceil(p.size/p.low*.5),vec2f(1.),vec2f(8.))); var c=vec3f(0.);
+  for(var y=0;y<n.y;y++){for(var x=0;x<n.x;x++){ c+=textureSampleLevel(src,smp,(q.xy-.5+(vec2f(f32(x),f32(y))+.5)/vec2f(n))/p.low,0.).rgb; }}
+  return vec4f(c/f32(n.x*n.y),1.);
+}
+// Joint bilateral upsampling (Kopf et al. 2007): depth samples count more when their colour matches this pixel.
+@fragment fn refine(@builtin(position) q:vec4f)->@location(0) f32 {
+  let g=q.xy/p.size*p.low-.5; let c=vec2i(round(g)); let I=textureLoad(src,vec2i(q.xy),0).rgb;
+  var a=0.; var wa=0.; var b=0.; var wb=0.; let top=vec2i(p.low)-1;
+  for(var y=-3;y<=3;y++){for(var x=-3;x<=3;x++){
+    let t=c+vec2i(x,y); let u=clamp(t,vec2i(0),top); let r=vec2f(t)-g; let d2=dot(r,r);
+    let d=f32(textureLoad(dep,u,0).r)*p.scale+p.bias;
+    let s=exp(-d2/.72); a+=s*d; wa+=s;
+    let e=I-textureLoad(guideT,u,0).rgb; let w=exp(-d2/4.5-dot(e,e)/.012); b+=w*d; wb+=w;
+  }}
+  let base=a/wa; return mix(base, b/max(wb,1e-8), p.edge*smoothstep(.02,.3,wb));
+}
+fn gauss(t:texture_2d<f32>, q:vec2i, dir:vec2i)->f32 {
+  let step=max(1.,p.smo*2.5/16.); var a=0.; var n=0.;
+  for(var i=-16;i<=16;i++){ let o=f32(i)*step; let w=exp(-.5*o*o/(p.smo*p.smo)); a+=w*textureLoad(t,clamp(q+dir*i32(round(o)),vec2i(0),vec2i(p.size)-1),0).r; n+=w; }
+  return a/n;
+}
+@fragment fn smoothX(@builtin(position) q:vec4f)->@location(0) f32 { return gauss(dT,vec2i(q.xy),vec2i(1,0)); }
+@fragment fn smoothY(@builtin(position) q:vec4f)->@location(0) f32 { return gauss(d2T,vec2i(q.xy),vec2i(0,1)); }
+
+// Travelling wave: its position depends on depth, so it moves through the scene instead of across the picture.
+fn crest(m:f32)->f32 { return pow(.5+.5*cos(6.2831853*(m*p.waves+p.phase)),p.sharp); }
+fn animate(m:f32)->f32 {
+  if(p.wave<=0.||p.over>.5){return m;}
+  let f=fract(m*p.waves*.5+p.phase); // colour flow: the whole scale scrolls and turns back without a jump
+  return mix(m, select(crest(m)*(.3+.7*m), 1.-abs(2.*f-1.), p.flow>.5), p.wave);
+}
+fn level(d:f32)->f32 {
+  var m=pow(clamp((d-p.far)/(p.near-p.far),0.,1.),p.gamma);
+  if(p.iso>.5){ m=1.-smoothstep(p.tol,p.tol+max(p.soft,.001),abs(m-p.aim)); }
+  return select(m,1.-m,p.invert>.5);
+}
+@fragment fn grey(@builtin(position) q:vec4f)->@location(0) f32 { return animate(level(textureLoad(dT,vec2i(q.xy),0).r)); }
+fn finish(c:vec3f,o:vec3f,q:vec2f)->vec4f {
+  var r=c;
+  if(p.split>=0.){ let x=q.x-p.split*p.size.x; if(x<0.){r=o;} }
+  return vec4f(r+(noise(q)-.5)/255.*p.dither,1.);
+}
+@fragment fn finalPic(@builtin(position) q:vec4f)->@location(0) vec4f {
+  let i=vec2i(q.xy); let d=textureLoad(dT,i,0).r; let o=textureLoad(src,i,0).rgb;
+  if(p.mode>1.5){
+    // Koschmieder fog, in linear light: I = J t + A (1 - t), t = exp(-beta z). z comes from inverse depth.
+    let r=p.ratio; let z=1./mix(1./r,1.,clamp(d,0.,1.)); let s=max(0.,(z-1.)/(r-1.)-p.fogStart)/max(1.-p.fogStart,.01);
+    return finish(toSrgb(mix(p.fogColor,toLin(o),exp(-p.fog*s))),o,q.xy);
+  }
+  let l=level(d); let m=animate(l);
+  if(p.wave>0.&&p.over>.5){ // light waves on the original picture, tinted by the colour scale
+    let tint=select(textureLoad(palT,vec2i(i32(.35*255.+l*.65*255.),i32(p.pal)),0).rgb,vec3f(1.),p.pal<.5);
+    return finish(toSrgb(toLin(o)*(1.-.45*p.wave)+toLin(tint)*crest(l)*p.wave*(.25+.75*l)),o,q.xy);
+  }
+  if(p.pal<.5){ return finish(vec3f(m),o,q.xy); }
+  let x=m*255.; let j=i32(floor(x)); let row=i32(p.pal);
+  return finish(mix(textureLoad(palT,vec2i(j,row),0).rgb, textureLoad(palT,vec2i(min(j+1,255),row),0).rgb, fract(x)),o,q.xy);
+}
+
+// Thin lens: blur radius is linear in inverse depth, r = K max(0, |d - focus| - range). Positive = nearer than focus.
+fn coc(d:f32)->f32 { let s=d-p.focus; return sign(s)*min(p.cap,p.k*max(0.,abs(s)-p.range)); }
+@fragment fn halve(@builtin(position) q:vec4f)->@location(0) vec4f {
+  let b=vec2i(q.xy)*2; let top=vec2i(p.size)-1; var c=vec3f(0.); var n=0.; var m=-9.;
+  for(var i=0;i<4;i++){ m=max(m,textureLoad(dT,min(b+vec2i(i&1,i>>1),top),0).r); }
+  for(var i=0;i<4;i++){ let u=min(b+vec2i(i&1,i>>1),top); let e=(textureLoad(dT,u,0).r-m)*30.; let w=exp(-e*e)+1e-4; c+=w*toLin(textureLoad(src,u,0).rgb); n+=w; }
+  return vec4f(c/n,coc(m)*.5);
+}
+struct Two { @location(0) far:vec4f, @location(1) near:vec4f };
+// Every pixel spreads over its own disc (scatter), evaluated as a gather. Sharp or nearer things never leak into the background.
+@fragment fn gather(@builtin(position) q:vec4f)->Two {
+  let i=vec2i(q.xy); let top=vec2i(textureDimensions(halfT))-1; let me=textureLoad(halfT,i,0); let r0=max(-me.a,0.);
+  let R=max(1.,p.cap*.5); let N=i32(p.taps); let turn=noise(q.xy)*6.2831853;
+  var f=vec4f(me.rgb,1.)*step(.01,r0); var n=vec4f(0.);
+  for(var j=0;j<N;j++){
+    let t=(f32(j)+.5)/f32(N); let rho=R*sqrt(t); let a=f32(j)*2.39996323+turn;
+    let s=textureLoad(halfT,clamp(i+vec2i(round(rho*vec2f(cos(a),sin(a)))),vec2i(0),top),0);
+    if(s.a<0.){ f+=vec4f(s.rgb,1.)*clamp(min(-s.a,r0)-rho+.5,0.,1.); }
+    if(s.a>0.){ let r=max(s.a,.6); n+=vec4f(s.rgb,1.)*clamp(r-rho+.5,0.,1.)*R*R/(r*r*f32(N)); }
+  }
+  // far field again on its own disc so small radii get enough samples
+  if(r0>.5){ for(var j=0;j<N/2;j++){ let rho=r0*sqrt((f32(j)+.5)/f32(N/2)); let a=f32(j)*2.39996323+turn; let s=textureLoad(halfT,clamp(i+vec2i(round(rho*vec2f(cos(a),sin(a)))),vec2i(0),top),0); if(s.a<0.&&-s.a+.5>=rho){ f+=vec4f(s.rgb,1.); } } }
+  return Two(vec4f(f.rgb/max(f.a,1e-4)*step(1e-4,f.a),step(1e-4,f.a)), n);
+}
+fn tent(t:texture_2d<f32>,uv:vec2f)->vec4f { let e=1./vec2f(textureDimensions(t)); var c=vec4f(0.); for(var y=-1;y<=1;y++){for(var x=-1;x<=1;x++){ c+=textureSampleLevel(t,smp,uv+vec2f(f32(x),f32(y))*e,0.)*f32((2-abs(x))*(2-abs(y))); }} return c/16.; }
+@fragment fn finalBlur(@builtin(position) q:vec4f)->@location(0) vec4f {
+  let i=vec2i(q.xy); let o=textureLoad(src,i,0).rgb; let r=coc(textureLoad(dT,i,0).r); let uv=q.xy/p.size;
+  let f=tent(farT,uv); let n=tent(nearT,uv);
+  var c=toLin(o); c=mix(c,f.rgb/max(f.a,1e-3),smoothstep(.5,2.5,-r)*step(.02,f.a));
+  c=mix(c,n.rgb/max(n.a,1e-3),max(clamp(n.a,0.,1.)*step(.02,n.a),smoothstep(.5,2.5,r)*step(.001,n.a)));
+  return finish(toSrgb(c),o,q.xy);
+}
+
+fn px(x:i32,y:i32)->vec3f { return textureLoad(inT,clamp(vec2i(x,y),vec2i(0),vec2i(p.size)-1),0).rgb; }
+const K=vec3f(.2126,.7152,.0722);
+@compute @workgroup_size(8,8) fn luma(@builtin(global_invocation_id) g:vec3u) {
+  let w=(u32(p.size.x)+3u)/4u; if(g.x>=w||g.y>=u32(p.size.y)){return;} var v=0u;
+  for(var i=0u;i<4u;i++){ let x=g.x*4u+i; v|=u32(clamp(16.+219.*dot(px(i32(x),i32(g.y)),K)+noise(vec2f(f32(x),f32(g.y))),16.,235.))<<(8u*i); }
+  bytes[g.y*w+g.x]=v;
+}
+@compute @workgroup_size(8,8) fn chroma(@builtin(global_invocation_id) g:vec3u) {
+  let W=u32(p.size.x); let H=u32(p.size.y); let yw=(W+3u)/4u; let w=(W+7u)/8u; if(g.x>=w||g.y>=H/2u){return;}
+  var cb=0u; var cr=0u; let y=i32(g.y)*2;
+  for(var i=0u;i<4u;i++){ let x=i32(g.x*4u+i)*2;
+    let c=(px(x-1,y)+px(x-1,y+1)+px(x+1,y)+px(x+1,y+1))*.125+(px(x,y)+px(x,y+1))*.25; let l=dot(c,K);
+    cb|=u32(clamp(round(128.+224.*(c.b-l)/1.8556),16.,240.))<<(8u*i); cr|=u32(clamp(round(128.+224.*(c.r-l)/1.5748),16.,240.))<<(8u*i); }
+  let o=yw*H+g.y*w+g.x; bytes[o]=cb; bytes[o+w*(H/2u)]=cr;
+}
+@compute @workgroup_size(8,8) fn be16(@builtin(global_invocation_id) g:vec3u) {
+  let w=(u32(p.size.x)+1u)/2u; if(g.x>=w||g.y>=u32(p.size.y)){return;} var v=0u;
+  for(var i=0u;i<2u;i++){ let s=u32(round(clamp(px(i32(g.x*2u+i),i32(g.y)).r,0.,1.)*65535.)); v|=((s>>8u)|((s&255u)<<8u))<<(16u*i); }
+  bytes[g.y*w+g.x]=v;
+}`;
