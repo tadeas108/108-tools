@@ -1,5 +1,5 @@
 'use strict';
-// Presets per mode. A preset holds the look and the animation of one mode, never the focus point, because that depends on the picture.
+// Presets. Each belongs to one effect and switches to it. A preset holds the look and the animation of one mode, never the focus point, because that depends on the picture.
 DM.presetKeys = {
   all: ['wave', 'timing', 'waveSpeed', 'fromD', 'toD', 'ramp', 'waveForce', 'scanTrail', 'waveSharp', 'waveCount', 'waveDir', 'scanLines', 'edge', 'smooth'],
   depth: ['palette', 'near', 'far', 'gamma', 'invert', 'isolate', 'target', 'range', 'soft', 'waveStyle', 'waveOver'],
@@ -16,7 +16,7 @@ DM.builtIn = {
 /** `api`: { DEF, get(), apply(values) } */
 DM.presets = api => {
   const $ = id => document.getElementById(id), KEY = 'depthmap-presets', keys = m => [...DM.presetKeys.all, ...DM.presetKeys[m]];
-  let mine = [];
+  let mine = [], gone = [];
   // Files can come from anywhere, so every value is checked against its own control.
   const clean = (m, v) => {
     const o = {};
@@ -35,26 +35,34 @@ DM.presets = api => {
     return o;
   };
   const checked = list => (Array.isArray(list) ? list : []).filter(p => p && Object.hasOwn(DM.builtIn, p.mode) && typeof p.name === 'string' && p.name.trim()).slice(0, 300).map(p => ({ mode: p.mode, name: p.name.trim().slice(0, 40), v: clean(p.mode, p.v) }));
-  try { mine = checked(JSON.parse(localStorage.getItem(KEY) || '[]')); } catch { }
-  const store = () => { try { localStorage.setItem(KEY, JSON.stringify(mine)); return true; } catch { return false; } };
+  try { mine = checked(JSON.parse(localStorage.getItem(KEY) || '[]')); const g = JSON.parse(localStorage.getItem(KEY + '-gone') || '[]'); if (Array.isArray(g)) gone = g.filter(x => typeof x === 'string'); } catch { }
+  const store = () => { try { localStorage.setItem(KEY, JSON.stringify(mine)); localStorage.setItem(KEY + '-gone', JSON.stringify(gone)); return true; } catch { return false; } };
   const now = () => { const s = api.get(); return clean(s.mode, { ...s, rampPts: s.rampEdit[s.ramp] }); };
   const say = t => { $('preset-note').textContent = t; };
-  const add = p => { mine = [...mine.filter(q => q.mode !== p.mode || q.name !== p.name), p]; };
+  const add = p => { mine = [p, ...mine.filter(q => id(q) !== id(p))]; };
+  const TAG = { depth: 'depth', blur: 'blur', fog: 'fog', light: 'relight' }, id = p => p.mode + '/' + p.name;
+  // One list for every effect: own presets first, then the ready-made ones that were not deleted.
   function draw() {
-    const m = api.get().mode, cur = JSON.stringify(now()), box = $('presets'); box.textContent = '';
-    const chip = (name, v, own) => {
-      const w = document.createElement('span'), b = document.createElement('button'); b.type = 'button'; b.textContent = name; b.setAttribute('aria-pressed', JSON.stringify(v) === cur); b.onclick = () => { say(''); api.apply(v); }; w.append(b);
-      if (own) { const x = document.createElement('button'); x.type = 'button'; x.className = 'del'; x.textContent = '×'; x.setAttribute('aria-label', 'Delete preset ' + name); x.onclick = () => { const old = mine; mine = mine.filter(p => p !== own); store(); draw(); say(`Deleted “${name}”. `); const u = document.createElement('button'); u.type = 'button'; u.textContent = 'Undo'; u.onclick = () => { mine = old; store(); draw(); say(''); }; $('preset-note').append(u); }; w.append(x); }
-      box.append(w);
-    };
-    for (const [n, v] of DM.builtIn[m]) chip(n, clean(m, v));
-    for (const p of mine) if (p.mode === m) chip(p.name, p.v, p);
-    $('preset-out').disabled = !mine.length;
+    const s = api.get(), cur = JSON.stringify(now()), box = $('presets'); box.textContent = '';
+    const ready = Object.entries(DM.builtIn).flatMap(([mode, L]) => L.map(([name, v]) => ({ mode, name, v: clean(mode, v), ready: true }))).filter(p => !gone.includes(id(p)));
+    for (const p of [...mine, ...ready]) {
+      const w = document.createElement('span'), b = document.createElement('button'), n = document.createElement('span'), t = document.createElement('small'), x = document.createElement('button');
+      b.type = x.type = 'button'; n.textContent = p.name; t.textContent = `(${TAG[p.mode]})`; b.title = `${p.name} (${TAG[p.mode]})`; b.append(n, ' ', t);
+      b.setAttribute('aria-pressed', p.mode === s.mode && JSON.stringify(p.v) === cur); b.onclick = () => { say(''); api.apply({ ...p.v, mode: p.mode }); };
+      x.className = 'del'; x.textContent = '×'; x.setAttribute('aria-label', 'Delete preset ' + b.title);
+      x.onclick = () => {
+        const was = [mine, gone]; if (p.ready) gone = [...gone, id(p)]; else mine = mine.filter(q => q !== p); store(); draw(); say(`Deleted “${b.title}”. `);
+        const u = document.createElement('button'); u.type = 'button'; u.textContent = 'Undo'; u.onclick = () => { [mine, gone] = was; store(); draw(); say(''); }; $('preset-note').append(u);
+      };
+      w.append(b, x); box.append(w);
+    }
+    $('preset-out').disabled = !mine.length; $('preset-back').hidden = !gone.length;
   }
+  $('preset-back').onclick = () => { gone = []; store(); draw(); say('The ready-made presets are back.'); };
   $('preset-form').onsubmit = e => {
     e.preventDefault(); const name = $('preset-name').value.trim(); if (!name) { $('preset-name').focus(); return say('Type a name first.'); }
     const m = api.get().mode, had = mine.some(p => p.mode === m && p.name === name); add({ mode: m, name, v: now() }); const ok = store(); $('preset-name').value = ''; draw();
-    say(ok ? `${had ? 'Updated' : 'Saved'} “${name}”.` : 'Saved until you close the page. This browser blocks storage.');
+    say(ok ? `${had ? 'Updated' : 'Saved'} “${name} (${TAG[m]})”.` : 'Saved until you close the page. This browser blocks storage.');
   };
   $('preset-out').onclick = async () => { try { await DM.download('depth-map-presets.json', new Blob([JSON.stringify({ app: 'depth-map', presets: mine }, null, 1)], { type: 'application/json' })); } catch (e) { if (e.name !== 'AbortError') say(e.message); } };
   $('preset-in').onclick = () => $('preset-file').click();
@@ -62,7 +70,7 @@ DM.presets = api => {
     const f = e.target.files[0]; e.target.value = ''; if (!f) return; let list = [];
     try { list = checked(JSON.parse(await f.text())?.presets); } catch { }
     if (!list.length) return say('There are no presets in this file.');
-    list.forEach(add); store(); draw(); say(`Loaded ${list.length} ${list.length === 1 ? 'preset' : 'presets'}. Each one is in its own mode.`);
+    list.forEach(add); store(); draw(); say(`Loaded ${list.length} ${list.length === 1 ? 'preset' : 'presets'}.`);
   };
   return { draw, note: say };
 };

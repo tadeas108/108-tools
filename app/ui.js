@@ -35,7 +35,7 @@
   const lutCss = p => { if (p === 'grey') return 'linear-gradient(90deg,#000,#fff)'; const s = atob(DM.lut[p]); return 'linear-gradient(90deg,' + [0, 32, 64, 96, 128, 160, 192, 224, 255].map(i => `rgb(${[0, 1, 2].map(c => s.charCodeAt(i * 3 + c))})`).join() + ')'; };
   for (const x of $('pal').children) { x.style.background = lutCss(x.dataset.p); x.onclick = () => { set.palette = x.dataset.p; sync(); }; }
   for (const k in DEF) { const e = $('s-' + k); if (e) e.oninput = () => { if (k === 'focus') autoFocus = false; set[k] = e.type === 'checkbox' ? e.checked : e.type === 'color' || e.type === 'select-one' ? e.value : +e.value; if (k === 'far' && set.near <= set.far) set.near = set.far + 1; if (k === 'wave' && set.wave && clip && !clip.video) moveTo = 'mp4'; if (k === 'near' && set.far >= set.near) set.far = set.near - 1; sync(); }; }
-  for (const x of document.querySelectorAll('[data-mode]')) x.onclick = () => { presets.note(''); set.mode = x.dataset.mode; if (set.mode === 'light') { set.wave = true; if (clip && !clip.video) moveTo = 'mp4'; } sync(); };
+  for (const x of document.querySelectorAll('[data-mode]')) x.onclick = () => { set.mode = x.dataset.mode; if (set.mode === 'light') { set.wave = true; if (clip && !clip.video) moveTo = 'mp4'; } sync(); };
   $('reset').onclick = () => { set = { ...DEF, mode: set.mode }; autoFocus = true; centre(); sync(); };
   $('auto').onclick = () => {
     if (!cur) return; const n = new Float64Array(400), R = Math.max(range[1] - range[0], 1e-9); let sum = 0;
