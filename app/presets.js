@@ -8,10 +8,10 @@ DM.presetKeys = {
   light: ['lightAt', 'lightGain', 'lightTint', 'lightWidth', 'ambient', 'shape', 'lightColor'],
 };
 DM.builtIn = {
-  depth: [['Clean matte', {}], ['Scanner', { wave: true }], ['Hologram', { wave: true, waveOver: true, palette: 'viridis', scanTrail: 80 }], ['Heat flow', { wave: true, waveStyle: 'flow', palette: 'inferno', waveSpeed: .2 }]],
-  blur: [['Portrait', { focusRange: 9 }], ['Dreamy', { amount: 85, focusRange: 4 }], ['Focus pull', { wave: true, timing: 'once' }], ['Slow breathing', { wave: true, timing: 'bounce', waveSpeed: .1, fromD: 70, toD: 30 }]],
-  fog: [['Morning mist', { fog: 25, fogStart: 25, fogColor: '#dbe2e8' }], ['Thick fog', { fog: 80, fogStart: 4 }], ['Dust storm', { fog: 60, fogStart: 6, fogColor: '#c49a63' }], ['Rolling in', { fog: 60, wave: true, timing: 'once' }]],
-  light: [['Dark room', { wave: true, lightWidth: 24, ambient: 3, waveSpeed: .2 }], ['Cold sweep', { wave: true, timing: 'bounce', lightColor: '#7fb8ff', lightTint: 70, waveSpeed: .15 }], ['Slow reveal', { wave: true, timing: 'once', lightWidth: 60, ramp: 'hero' }], ['Flash', { wave: true, lightColor: '#ffffff', lightTint: 0, lightWidth: 18, ambient: 1, ramp: 'jump', waveSpeed: .4 }]],
+  light: [['Dark room', { wave: true, lightWidth: 24, ambient: 3, waveSpeed: .2 }], ['Cold sweep', { wave: true, timing: 'bounce', lightColor: '#7fb8ff', lightTint: 70, waveSpeed: .15 }]],
+  fog: [['Rolling in', { fog: 60, wave: true, timing: 'once' }]],
+  blur: [['Focus pull', { wave: true, timing: 'once' }]],
+  depth: [['Scanner', { wave: true }]],
 };
 /** `api`: { DEF, get(), apply(values) } */
 DM.presets = api => {
@@ -35,7 +35,7 @@ DM.presets = api => {
     return o;
   };
   const checked = list => (Array.isArray(list) ? list : []).filter(p => p && Object.hasOwn(DM.builtIn, p.mode) && typeof p.name === 'string' && p.name.trim()).slice(0, 300).map(p => ({ mode: p.mode, name: p.name.trim().slice(0, 40), v: clean(p.mode, p.v) }));
-  try { mine = checked(JSON.parse(localStorage.getItem(KEY) || '[]')); const g = JSON.parse(localStorage.getItem(KEY + '-gone') || '[]'); if (Array.isArray(g)) gone = g.filter(x => typeof x === 'string'); } catch { }
+  try { mine = checked(JSON.parse(localStorage.getItem(KEY) || '[]')); const g = JSON.parse(localStorage.getItem(KEY + '-gone') || '[]'); if (Array.isArray(g)) gone = g.filter(x => Object.entries(DM.builtIn).some(([m, L]) => L.some(([n]) => m + '/' + n === x))); } catch { }
   const store = () => { try { localStorage.setItem(KEY, JSON.stringify(mine)); localStorage.setItem(KEY + '-gone', JSON.stringify(gone)); return true; } catch { return false; } };
   const now = () => { const s = api.get(); return clean(s.mode, { ...s, rampPts: s.rampEdit[s.ramp] }); };
   const say = t => { $('preset-note').textContent = t; };

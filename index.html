@@ -5,7 +5,7 @@
 <title>108 tools</title>
 <meta name="claude:search" content="A tool that turns a video or photo into a depth map in the browser. Open an MP4, MOV or JPEG, calculate depth, adjust near and far limits, isolate a depth, blur the background or add fog, then export video, PNG or JPEG. Dark neutral grey editor with a large preview and one settings panel.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="app/fonts.css?v=20">
+<link rel="stylesheet" href="app/fonts.css?v=21">
 <style>
 /* The interface follows the depth map: the nearest thing (the main button) is white, the farthest is black. */
 :root{color-scheme:dark;--far:#0c0c0c;--wall:#1b1b1b;--desk:#2a2a2a;--edge:#3d3d3d;--mid:#a8a8a8;--ink:#ececec;--near:#fff}
@@ -110,6 +110,6 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
 <h3>Relight</h3><p>A curtain of light moves through the scene. How much a point receives depends on its depth and on how its surface faces the light, both taken from the depth map. Things nearer than the light become silhouettes. Objects do not cast shadows on each other.</p>
 <h3>Limits</h3><p>It is an estimate. Glass and reflections are the hardest cases, and very thin objects can lose detail.</p>
 <button type="button" onclick="this.closest('dialog').close()">Close</button></dialog>
-<script src="app/core.js?v=20"></script><script src="app/palettes.js?v=20"></script><script src="app/depth.js?v=20"></script><script src="app/render.js?v=20"></script><script src="app/media.js?v=20"></script><script src="app/intro.js?v=20"></script><script src="app/presets.js?v=20"></script><script src="app/ui.js?v=20"></script>
+<script src="app/core.js?v=21"></script><script src="app/palettes.js?v=21"></script><script src="app/depth.js?v=21"></script><script src="app/render.js?v=21"></script><script src="app/media.js?v=21"></script><script src="app/intro.js?v=21"></script><script src="app/presets.js?v=21"></script><script src="app/ui.js?v=21"></script>
 </body>
 </html>
