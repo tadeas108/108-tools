@@ -262,6 +262,17 @@
   const SIDES = { left: ['fold', 'presets'], right: ['fold-r', 'settings'] };
   const fold = (side, closed) => { const [i, n] = SIDES[side]; root.dataset[side] = closed ? 'closed' : 'open'; $(i).setAttribute('aria-expanded', !closed); $(i).title = `${closed ? 'Show' : 'Hide'} ${n} (H: both)`; try { localStorage.setItem('depthmap-' + side, closed ? 'closed' : 'open'); } catch { } };
   for (const side in SIDES) { let c = false; try { c = localStorage.getItem('depthmap-' + side) === 'closed'; } catch { } fold(side, c); $(SIDES[side][0]).onclick = () => fold(side, root.dataset[side] !== 'closed'); }
+  const LIMIT = { left: [170, 420, '--lw', 'grip-l', 1], right: [300, 620, '--rw', 'grip-r', -1] };
+  for (const side in LIMIT) {
+    const [min, max, v, id, dir] = LIMIT[side], g = $(id), key = 'depthmap-' + side + '-width', wide = () => (side === 'left' ? $('left') : document.querySelector('aside')).offsetWidth;
+    // Dragged well below the smallest width, the panel folds; dragged back out, it opens again.
+    const size = w => { if (w < min - 70) return fold(side, true); if (root.dataset[side] === 'closed') fold(side, false); const n = Math.round(Math.min(max, Math.max(min, w))); root.style.setProperty(v, n + 'px'); try { localStorage.setItem(key, n); } catch { } };
+    try { const n = +localStorage.getItem(key); if (n >= min && n <= max) root.style.setProperty(v, n + 'px'); } catch { }
+    g.onpointerdown = e => { if (e.button) return; e.preventDefault(); const x = e.clientX, w = wide(); g.setPointerCapture(e.pointerId); g.classList.add('on'); g.onpointermove = m => { if (Math.abs(m.clientX - x) > 2) size(w + (m.clientX - x) * dir); }; };
+    g.onpointerup = g.onpointercancel = () => { g.onpointermove = null; g.classList.remove('on'); };
+    g.ondblclick = () => { root.style.removeProperty(v); fold(side, false); try { localStorage.removeItem(key); } catch { } };
+    g.onkeydown = e => { const d = { ArrowLeft: -20, ArrowRight: 20 }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); size(wide() + d * dir); } };
+  }
   addEventListener('keydown', e => { if (e.key.toLowerCase() !== 'h' || e.ctrlKey || e.metaKey || e.altKey || !clip || e.target.matches('input[type=text],input[type=number],select') || document.querySelector('dialog[open]')) return; const c = root.dataset.left !== 'closed' || root.dataset.right !== 'closed'; fold('left', c); fold('right', c); });
   $('help').onclick = () => $('about').showModal(); $('about').onclick = e => { if (e.target === $('about')) $('about').close(); };
   new ResizeObserver(() => { if (fit() && !playing && !job) show(at); else if (clip) draw(); }).observe($('stage'));
