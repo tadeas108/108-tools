@@ -1,11 +1,40 @@
 'use strict';
 // Turns a frame plus its depth into the final picture on the GPU.
 DM.palettes = { grey: 0, inferno: 1, turbo: 2, viridis: 3, magma: 4 };
+/** Depth scan: one front crosses the whole depth range per turn. Shared by the shader, the ruler and the export. */
+DM.scan = (s, phase) => {
+  const trail = Math.max(.02, s.scanTrail / 100 * 1.2), w = .004 + (1 - s.waveSharp / 100) ** 2 * .09, p = ((phase % 1) + 1) % 1;
+  return { trail, w, head: p * (1 + trail + 4 * w) - 2 * w };
+};
+DM.metres = (s, d) => 1 / (1 / s.farM + Math.min(1, Math.max(0, d)) * (1 / s.nearM - 1 / s.farM));
+DM.step = s => { const x = (s.farM - s.nearM) / 10; return [.1, .2, .5, 1, 2, 5, 10, 20, 50].find(v => v >= x) || 100; };
+/** Scale along the bottom: far on the left, near on the right, with the scan position. */
+DM.ruler = (c, s, phase) => {
+  const x = c.getContext('2d'), W = c.width, H = c.height, k = Math.min(W, H) / 720, L = W * .06, R = W * .94, y = H - 46 * k;
+  const near = Math.max(s.near, s.far + 1) / 100, far = s.far / 100, X = u => L + (R - L) * u, h = DM.scan(s, phase).head, u = Math.min(1, Math.max(0, s.waveDir === 'near' ? h : 1 - h));
+  const dist = u => DM.metres(s, far + u * (near - far)), m = v => (v < 10 ? v.toFixed(1) : Math.round(v)) + ' m';
+  x.clearRect(0, 0, W, H);
+  const g = x.createLinearGradient(0, H - 130 * k, 0, H); g.addColorStop(0, '#0000'); g.addColorStop(1, '#000c'); x.fillStyle = g; x.fillRect(0, H - 130 * k, W, 130 * k);
+  x.strokeStyle = '#fff9'; x.lineWidth = 2 * k; x.beginPath(); x.moveTo(L, y); x.lineTo(R, y); x.stroke();
+  x.font = `500 ${15 * k}px Archivo, system-ui, sans-serif`; x.textAlign = 'center'; x.fillStyle = '#fff'; x.textBaseline = 'top';
+  let ticks = [0, .25, .5, .75, 1].map(u => [u, Math.round((1 - u) * 100) + '%']);
+  if (s.metres) {
+    ticks = [[0, m(dist(0))], [1, m(dist(1))]];
+    for (const v of [.5, 1, 2, 3, 5, 7, 10, 15, 20, 30, 50, 100, 200]) { const d = (1 / v - 1 / s.farM) / (1 / s.nearM - 1 / s.farM), u = (d - far) / (near - far); if (u > 0 && u < 1 && ticks.every(t => Math.abs(t[0] - u) > .08)) ticks.push([u, v + ' m']); }
+  }
+  for (const [u, t] of ticks) { x.fillRect(X(u) - k, y - 7 * k, 2 * k, 14 * k); x.fillText(t, X(u), y + 13 * k); }
+  if (h > 0 && h < 1) {
+    const from = X(s.waveDir === 'near' ? 0 : 1); x.fillRect(Math.min(from, X(u)), y - 2 * k, Math.abs(X(u) - from), 4 * k);
+    x.beginPath(); x.arc(X(u), y, 8 * k, 0, 7); x.fill();
+    x.font = `700 ${30 * k}px Archivo, system-ui, sans-serif`; x.textBaseline = 'bottom';
+    const t = s.metres ? m(dist(u)) : Math.round((1 - u) * 100) + '%', half = x.measureText(t).width / 2; x.fillText(t, Math.min(W - half - 8 * k, Math.max(half + 8 * k, X(u))), y - 14 * k);
+  }
+};
 DM.Renderer = class {
   constructor(dev, canvas) {
     this.dev = dev; this.canvas = canvas; this.tex = {}; this.pipes = {};
     if (canvas) { this.ctx = canvas.getContext('webgpu'); this.format = navigator.gpu.getPreferredCanvasFormat(); this.ctx.configure({ device: dev, format: this.format, alphaMode: 'opaque' }); }
-    this.uni = dev.createBuffer({ size: 160, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.uni = dev.createBuffer({ size: 192, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.smp = dev.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     this.mod = dev.createShaderModule({ code: DM.wgsl });
     const lut = new Uint8Array(256 * 5 * 4).fill(255);
@@ -32,7 +61,7 @@ DM.Renderer = class {
   }
   pass(enc, entry, target, format, binds) {
     const p = this.pipes[entry + format] ??= this.dev.createRenderPipeline({ layout: 'auto', vertex: { module: this.mod, entryPoint: 'vs' }, fragment: { module: this.mod, entryPoint: entry, targets: [].concat(format).map(format => ({ format })) } });
-    const t = this.tex, res = { 0: { buffer: this.uni }, 1: this.smp }, names = { 2: 'src', 3: 'dep', 4: 'guide', 5: 'd', 6: 'd2', 7: 'half', 8: 'far', 9: 'near', 10: 'pal' };
+    const t = this.tex, res = { 0: { buffer: this.uni }, 1: this.smp }, names = { 2: 'src', 3: 'dep', 4: 'guide', 5: 'd', 6: 'd2', 7: 'half', 8: 'far', 9: 'near', 10: 'pal', 13: 'lab' };
     const g = this.dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: binds.map(b => ({ binding: b, resource: res[b] || t[names[b]].createView() })) });
     const q = enc.beginRenderPass({ colorAttachments: [].concat(target).map(view => ({ view: view.createView?.() ?? view, loadOp: 'clear', storeOp: 'store' })) });
     q.setPipeline(p); q.setBindGroup(0, g); q.draw(3); q.end();
@@ -41,11 +70,16 @@ DM.Renderer = class {
   render(s, target = 'canvas', split = -1, phase = 0) {
     const { W, H, dev } = this, blur = s.mode === 'blur', lin = c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
     const smooth = s.smooth / 100 * .02 * H, fog = [1, 3, 5].map(i => lin(parseInt(s.fogColor.slice(i, i + 2), 16) / 255));
-    const near = Math.max(s.near, s.far + 1) / 100, far = s.far / 100;
+    const near = Math.max(s.near, s.far + 1) / 100, far = s.far / 100, scan = DM.scan(s, phase);
     dev.queue.writeBuffer(this.uni, 0, new Float32Array([W, H, this.w, this.h, this.scale, this.bias, near, far, 1 / s.gamma, +s.invert, +s.isolate, s.target / 100,
       s.range / 100, s.soft / 100, s.edge / 100, { depth: 0, blur: 1, fog: 2 }[s.mode], DM.palettes[s.palette], split, target === 'canvas' ? 1 : 0, s.focus / 100,
       s.focusRange / 100, s.amount / 100 * .09 * H, .045 * H, target === 'canvas' && !s.final ? 110 : 260, s.fog / 100 * 6, s.fogStart / 100, s.sceneDepth, smooth, ...fog, 0,
-      s.wave && s.mode === 'depth' ? s.waveForce / 100 : 0, s.waveCount, (phase % 1) * (s.waveDir === 'near' ? -1 : 1), 1 + (s.waveSharp / 100) ** 2 * 40, s.waveStyle === 'flow' ? 1 : 0, +s.waveOver, 0, 0]));
+      s.wave && s.mode === 'depth' ? s.waveForce / 100 : 0, s.waveCount, (phase % 1) * (s.waveDir === 'near' ? -1 : 1), 1 + (s.waveSharp / 100) ** 2 * 40, { light: 0, flow: 1, scan: 2 }[s.waveStyle], +s.waveOver, +(s.waveDir === 'near'), +s.scanLines,
+      scan.head, scan.trail, scan.w, s.metres ? DM.step(s) : 0, 1 / s.nearM, 1 / s.farM, 0, 0]));
+    if (DM.hasRuler(s) && target !== 'grey') {
+      if (this.rule?.width !== W || this.rule.height !== H) this.rule = DM.canvas(W, H);
+      DM.ruler(this.rule, s, phase); dev.queue.copyExternalImageToTexture({ source: this.rule }, { texture: this.make('lab', W, H, 'rgba8unorm'), premultipliedAlpha: true }, [W, H]);
+    } else if (!this.tex.lab || this.tex.lab.width > 1) this.make('lab', 1, 1, 'rgba8unorm');
     this.make('guide', this.w, this.h, 'rgba8unorm'); this.make('d', W, H, 'r32float');
     const e = dev.createCommandEncoder(), T = this.tex;
     this.pass(e, 'guide', T.guide, 'rgba8unorm', [0, 1, 2]);
@@ -59,7 +93,7 @@ DM.Renderer = class {
     }
     const out = target === 'canvas' ? this.ctx.getCurrentTexture() : this.make(target, W, H, target === 'grey' ? 'r32float' : 'rgba16float');
     if (target === 'grey') this.pass(e, 'grey', out, 'r32float', [0, 5]);
-    else this.pass(e, blur ? 'finalBlur' : 'finalPic', out, target === 'canvas' ? this.format : 'rgba16float', blur ? [0, 1, 2, 5, 8, 9] : [0, 2, 5, 10]);
+    else this.pass(e, blur ? 'finalBlur' : 'finalPic', out, target === 'canvas' ? this.format : 'rgba16float', blur ? [0, 1, 2, 5, 8, 9, 13] : [0, 2, 5, 10, 13]);
     dev.queue.submit([e.finish()]);
   }
   /** Pack the last render into bytes: 'i420' (BT.709, video range) or 'be16' (big-endian grey). */
@@ -85,7 +119,8 @@ DM.Renderer = class {
 DM.wgsl = `
 struct P { size:vec2f, low:vec2f, scale:f32, bias:f32, near:f32, far:f32, gamma:f32, invert:f32, iso:f32, aim:f32, tol:f32, soft:f32, edge:f32, mode:f32,
   pal:f32, split:f32, dither:f32, focus:f32, range:f32, k:f32, cap:f32, taps:f32, fog:f32, fogStart:f32, ratio:f32, smo:f32, fogColor:vec3f, pad:f32,
-  wave:f32, waves:f32, phase:f32, sharp:f32, flow:f32, over:f32, pad2:vec2f };
+  wave:f32, waves:f32, phase:f32, sharp:f32, flow:f32, over:f32, toNear:f32, lines:f32,
+  head:f32, trail:f32, width:f32, step:f32, nearInv:f32, farInv:f32, pad2:vec2f };
 @group(0) @binding(0) var<uniform> p:P;
 @group(0) @binding(1) var smp:sampler;
 @group(0) @binding(2) var src:texture_2d<f32>;
@@ -98,6 +133,7 @@ struct P { size:vec2f, low:vec2f, scale:f32, bias:f32, near:f32, far:f32, gamma:
 @group(0) @binding(9) var nearT:texture_2d<f32>;
 @group(0) @binding(10) var palT:texture_2d<f32>;
 @group(0) @binding(11) var inT:texture_2d<f32>;
+@group(0) @binding(13) var labT:texture_2d<f32>;
 @group(0) @binding(12) var<storage,read_write> bytes:array<u32>;
 
 @vertex fn vs(@builtin(vertex_index) i:u32)->@builtin(position) vec4f { return vec4f(f32(i&1u)*4.-1., f32(i>>1u)*4.-1., 0., 1.); }
@@ -131,6 +167,16 @@ fn gauss(t:texture_2d<f32>, q:vec2i, dir:vec2i)->f32 {
 @fragment fn smoothX(@builtin(position) q:vec4f)->@location(0) f32 { return gauss(dT,vec2i(q.xy),vec2i(1,0)); }
 @fragment fn smoothY(@builtin(position) q:vec4f)->@location(0) f32 { return gauss(d2T,vec2i(q.xy),vec2i(0,1)); }
 
+// Depth scan -> (front, trail, distance lines). The front moves through the scene from one end of the depth range to the other.
+fn scan(d:f32)->vec3f {
+  let u=clamp((d-p.far)/(p.near-p.far),0.,1.); let b=p.head-select(1.-u,u,p.toNear>.5);
+  let front=exp(-b*b/(p.width*p.width))*(.25+.75*smoothstep(0.,.03,u));
+  let trail=select(0.,pow(clamp(1.-b/p.trail,0.,1.),1.4),b>=0.);
+  let q=select((1.-u)*10., 1./mix(p.farInv,p.nearInv,clamp(d,0.,1.))/max(p.step,.01), p.step>0.); let w=max(fwidth(q),1e-5);
+  let line=(1.-smoothstep(.6,1.6,abs(fract(q+.5)-.5)/w))*(1.-smoothstep(.12,.35,w))*smoothstep(.01,.03,u)*smoothstep(0.,.0005,w);
+  return vec3f(front,trail,line*p.lines*(trail*.8+front));
+}
+fn scanned(m:f32,s:vec3f)->f32 { return mix(m,clamp((.2+.75*m)*s.y*.85+s.x+s.z*.6,0.,1.),p.wave); }
 // Travelling wave: its position depends on depth, so it moves through the scene instead of across the picture.
 fn crest(m:f32)->f32 { return pow(.5+.5*cos(6.2831853*(m*p.waves+p.phase)),p.sharp); }
 fn animate(m:f32)->f32 {
@@ -143,9 +189,13 @@ fn level(d:f32)->f32 {
   if(p.iso>.5){ m=1.-smoothstep(p.tol,p.tol+max(p.soft,.001),abs(m-p.aim)); }
   return select(m,1.-m,p.invert>.5);
 }
-@fragment fn grey(@builtin(position) q:vec4f)->@location(0) f32 { return animate(level(textureLoad(dT,vec2i(q.xy),0).r)); }
+@fragment fn grey(@builtin(position) q:vec4f)->@location(0) f32 {
+  let d=textureLoad(dT,vec2i(q.xy),0).r; let s=scan(d);
+  if(p.wave>0.&&p.flow>1.5&&p.over<.5){return scanned(level(d),s);} return animate(level(d));
+}
 fn finish(c:vec3f,o:vec3f,q:vec2f)->vec4f {
-  var r=c;
+  var r=clamp(c,vec3f(0.),vec3f(1.));
+  let u=min(vec2i(q),vec2i(textureDimensions(labT))-1); let t=textureLoad(labT,u,0); r=r*(1.-t.a)+t.rgb;
   if(p.split>=0.){ let x=q.x-p.split*p.size.x; if(x<0.){r=o;} }
   return vec4f(r+(noise(q)-.5)/255.*p.dither,1.);
 }
@@ -156,7 +206,15 @@ fn finish(c:vec3f,o:vec3f,q:vec2f)->vec4f {
     let r=p.ratio; let z=1./mix(1./r,1.,clamp(d,0.,1.)); let s=max(0.,(z-1.)/(r-1.)-p.fogStart)/max(1.-p.fogStart,.01);
     return finish(toSrgb(mix(p.fogColor,toLin(o),exp(-p.fog*s))),o,q.xy);
   }
-  let l=level(d); let m=animate(l);
+  let l=level(d); let sc=scan(d);
+  if(p.wave>0.&&p.flow>1.5){
+    let hue=select(textureLoad(palT,vec2i(i32(l*255.),i32(p.pal)),0).rgb,vec3f(l),p.pal<.5); let glow=sc.x+sc.z*.6;
+    if(p.over>.5){ let tint=select(textureLoad(palT,vec2i(i32(90.+l*165.),i32(p.pal)),0).rgb,vec3f(1.),p.pal<.5);
+      return finish(toSrgb(toLin(o)*mix(1.,.18+.82*sc.y,p.wave)+toLin(tint)*glow*p.wave*.85),o,q.xy); }
+    if(p.pal<.5){ return finish(vec3f(scanned(l,sc)),o,q.xy); }
+    return finish(mix(hue,hue*sc.y+vec3f(glow)*.9,p.wave),o,q.xy);
+  }
+  let m=animate(l);
   if(p.wave>0.&&p.over>.5){ // light waves on the original picture, tinted by the colour scale
     let tint=select(textureLoad(palT,vec2i(i32(.35*255.+l*.65*255.),i32(p.pal)),0).rgb,vec3f(1.),p.pal<.5);
     return finish(toSrgb(toLin(o)*(1.-.45*p.wave)+toLin(tint)*crest(l)*p.wave*(.25+.75*l)),o,q.xy);

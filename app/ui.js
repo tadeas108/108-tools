@@ -2,17 +2,19 @@
 {
   const $ = id => document.getElementById(id), root = document.body, view = $('view');
   const DEF = { mode: 'depth', palette: 'grey', near: 100, far: 0, gamma: 1, invert: false, isolate: false, target: 70, range: 10, soft: 15, edge: 70, smooth: 0, amount: 45, focus: 75, focusRange: 6, fog: 45, fogStart: 10, sceneDepth: 20, fogColor: '#c9d1d8',
-    wave: false, waveStyle: 'light', waveDir: 'away', waveSpeed: .5, waveForce: 80, waveCount: 3, waveSharp: 35, waveOver: false };
+    wave: false, waveStyle: 'scan', waveDir: 'near', waveSpeed: .25, waveForce: 100, waveCount: 3, waveSharp: 70, waveOver: false,
+    scanTrail: 60, scanLines: true, ruler: true, metres: false, nearM: 1, farM: 20 };
   const CTL = {
     depth: [['far', 'Far limit (black)', 0, 99, 1, '%'], ['near', 'Near limit (white)', 1, 100, 1, '%'], ['gamma', 'Gamma', .2, 4, .05, ''], ['invert', 'Invert'], ['isolate', 'Isolate one depth'],
       ['target', 'Target depth', 0, 100, 1, '%', 'isolate'], ['range', 'Tolerance', 0, 50, 1, '%', 'isolate'], ['soft', 'Softness', 0, 50, 1, '%', 'isolate']],
     blur: [['amount', 'Blur amount', 0, 100, 1, '%'], ['focus', 'Focus depth', 0, 100, 1, '%'], ['focusRange', 'In-focus range', 0, 40, 1, '%']],
     fog: [['fog', 'Fog amount', 0, 100, 1, '%'], ['fogStart', 'Starts at', 0, 90, 1, '%'], ['sceneDepth', 'Scene depth (far ÷ near)', 2, 100, 1, '×'], ['fogColor', 'Fog colour']],
-    wave: [['wave', 'Animate with waves'], ['waveStyle', 'Style', { light: 'Light waves', flow: 'Colour flow' }, 'wave'], ['waveSpeed', 'Speed', 0, 3, .05, ' /s', 'wave'], ['waveForce', 'Strength', 0, 100, 1, '%', 'wave'],
-      ['waveCount', 'Number of waves', .5, 12, .5, '', 'wave'], ['waveSharp', 'Sharpness', 0, 100, 1, '%', 'wave'], ['waveDir', 'Direction', { away: 'Away from camera', near: 'Towards camera' }, 'wave'], ['waveOver', 'Show on original picture', 'wave']],
+    wave: [['wave', 'Animate the depth'], ['waveStyle', 'Style', { scan: 'Depth scan', light: 'Light waves', flow: 'Colour flow' }, 'wave'], ['waveDir', 'Direction', { near: 'Back to front', away: 'Front to back' }, 'wave'], ['waveSpeed', 'Speed', .05, 2, .05, ' /s', 'wave'], ['waveForce', 'Strength', 0, 100, 1, '%', 'wave'],
+      ['scanTrail', 'Trail length', 0, 100, 1, '%', 'scan'], ['waveCount', 'Number of waves', .5, 12, .5, '', 'waves'], ['waveSharp', 'Sharpness', 0, 100, 1, '%', 'wave'], ['waveOver', 'Show on original picture', 'wave'],
+      ['scanLines', 'Distance lines', 'scan'], ['ruler', 'Depth scale', 'scan'], ['metres', 'Show metres', 'scan'], ['nearM', 'Nearest point is at', .2, 20, .1, ' m', 'metres'], ['farM', 'Farthest point is at', 2, 300, 1, ' m', 'metres']],
     all: [['edge', 'Snap to edges', 0, 100, 1, '%'], ['smooth', 'Soften', 0, 100, 1, '%']],
   };
-  let set = { ...DEF }; try { Object.assign(set, JSON.parse(localStorage.getItem('depthmap') || '{}')); } catch { }
+  let set = { ...DEF }; try { Object.assign(set, JSON.parse(localStorage.getItem('depthmap2') || '{}')); } catch { }
   let clip = null, at = 0, a = 0, b = 0, single = null, range = [0, 1], done = null, job = null, playing = false, split = .5, compare = false, r = null, cur = null, dirty = false, ready = false, autoFocus = true, waiting = null, phase = 0, beat = 0, moveTo = null;
   const src = DM.canvas(2, 2);
 
@@ -35,18 +37,20 @@
     const q = p => { let c = 0; for (let i = 0; i < 400; i++) if ((c += n[i]) >= sum * p) return i / 4; return 100; };
     set.far = Math.floor(q(.01)); set.near = Math.max(set.far + 1, Math.ceil(q(.995))); sync();
   };
+  const shown = n => ({ scan: set.wave && set.waveStyle === 'scan', waves: set.wave && set.waveStyle !== 'scan', metres: set.wave && set.waveStyle === 'scan' && set.metres })[n] ?? set[n];
   function sync() {
+    if (set.farM <= set.nearM * 1.2) set.farM = Math.ceil(set.nearM * 1.2 + 1);
     for (const k in DEF) {
       const e = $('s-' + k), o = $('o-' + k); if (!e) continue;
       if (e.type === 'checkbox') e.checked = set[k]; else e.value = set[k];
       if (o) { o.textContent = (k === 'gamma' ? set[k].toFixed(2) : set[k]) + o.dataset.u; e.style.setProperty('--f', (set[k] - e.min) / (e.max - e.min) * 100 + '%'); }
     }
-    for (const x of document.querySelectorAll('[data-needs]')) x.hidden = !set[x.dataset.needs];
+    for (const x of document.querySelectorAll('[data-needs]')) x.hidden = !shown(x.dataset.needs);
     for (const x of document.querySelectorAll('[data-mode]')) x.setAttribute('aria-pressed', x.dataset.mode === set.mode);
     $('g-wave').hidden = set.mode !== 'depth';
     for (const m of ['depth', 'blur', 'fog']) $('g-' + m).hidden = set.mode !== m;
     for (const x of $('pal').children) x.setAttribute('aria-pressed', x.dataset.p === set.palette);
-    try { localStorage.setItem('depthmap', JSON.stringify(set)); } catch { }
+    try { localStorage.setItem('depthmap2', JSON.stringify(set)); } catch { }
     pick(); formats(); draw(); tick();
   }
   const pickable = () => set.mode === 'blur' ? 'focus' : set.mode === 'depth' && set.isolate ? 'target' : null;

@@ -76,7 +76,8 @@ DM.analyse = async (clip, a, b, base, signal, progress) => {
 const store = { keep: (...x) => store.clip.keep(...x) };
 DM.analyseInto = (clip, ...rest) => { store.clip = clip; clip.depths = []; clip.cache.clear(); return DM.analyse(clip, ...rest); };
 
-DM.isGrey = s => s.mode === 'depth' && s.palette === 'grey' && !(s.wave && s.waveOver);
+DM.hasRuler = s => s.mode === 'depth' && s.wave && s.waveStyle === 'scan' && s.ruler;
+DM.isGrey = s => s.mode === 'depth' && s.palette === 'grey' && !(s.wave && s.waveOver) && !DM.hasRuler(s);
 
 /** Photo -> animation: whole number of waves, so the clip loops without a jump. */
 async function* loop(o) {

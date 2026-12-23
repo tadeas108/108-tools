@@ -16,7 +16,7 @@ On a Windows laptop with two graphics cards Chrome normally uses the slower one.
 ## What it does
 
 - **Depth map:** near and far limits, gamma, invert, isolate one depth, five colour scales
-- **Animate:** waves that travel through the depth, with speed, strength, count, sharpness and direction. Photos export as looping video
+- **Animate:** a scan that crosses the whole scene from back to front with a depth scale (percent, or metres if you enter the nearest and farthest distance), light waves and colour flow. Photos export as looping video
 - **Blur:** lens blur with a focus point you click
 - **Fog:** fog that thickens with distance
 
