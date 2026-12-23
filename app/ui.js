@@ -219,7 +219,7 @@
     if (!clip?.video) return; const s = $('scrub'), n = clip.frames.length - 1 || 1, t = x => { const v = clip.frames[x].t; return `${Math.floor(v / 60)}:${(v % 60).toFixed(2).padStart(5, '0')}`; };
     s.value = at; s.style.setProperty('--a', a / n * 100 + '%'); s.style.setProperty('--b', b / n * 100 + '%'); s.classList.toggle('done', !!covered()); $('clock').textContent = `${t(at)} · frame ${at + 1} of ${clip.frames.length}`; $('sel').textContent = a || b < clip.frames.length - 1 ? `Using frames ${a + 1} to ${b + 1}` : 'Using the whole clip';
   }
-  const say = t => { $('status').textContent = t; }, fail = e => { $('error').hidden = !e; $('error').textContent = e ? e.message || String(e) : ''; if (e) console.error(e); };
+  const say = t => { $('status').textContent = t; }, fail = e => { if (e && root.dataset.right === 'closed') fold('right', false); $('error').hidden = !e; $('error').textContent = e ? e.message || String(e) : ''; if (e) console.error(e); };
 
   // ---- playback: decodes the same frames that are analysed and exported, so picture and depth always match
   async function play() {
@@ -258,9 +258,11 @@
     if (!(clip?.video || photo()) || job || /INPUT|SELECT|BUTTON|SUMMARY/.test(e.target.tagName) && e.target.type !== 'range' || document.querySelector('dialog[open]')) return; const k = e.key.toLowerCase();
     if (k === ' ') { e.preventDefault(); play(); } else if (photo()) { const d = { arrowleft: -1, arrowright: 1 }[k]; if (d && e.target.type !== 'range') { run1 = false; $('play').textContent = 'Play'; seek((Math.min(total() - 1, Math.max(0, Math.floor(spot * 30) + d)) + .01) / 30); draw(); } } else if (k === 'i') mark('in'); else if (k === 'o') mark('out'); else if ((k === 'arrowleft' || k === 'arrowright') && e.target.type !== 'range') { stop(); show(Math.min(clip.frames.length - 1, Math.max(0, at + (k === 'arrowleft' ? -1 : 1)))); }
   });
-  const fold = closed => { root.dataset.left = closed ? 'closed' : 'open'; $('fold').setAttribute('aria-expanded', !closed); $('fold').title = closed ? 'Show presets' : 'Hide presets'; };
-  try { fold(localStorage.getItem('depthmap-left') === 'closed'); } catch { fold(false); }
-  $('fold').onclick = () => { const c = root.dataset.left !== 'closed'; fold(c); try { localStorage.setItem('depthmap-left', c ? 'closed' : 'open'); } catch { } };
+  // Side panels: each folds to a strip, H folds or opens both.
+  const SIDES = { left: ['fold', 'presets'], right: ['fold-r', 'settings'] };
+  const fold = (side, closed) => { const [i, n] = SIDES[side]; root.dataset[side] = closed ? 'closed' : 'open'; $(i).setAttribute('aria-expanded', !closed); $(i).title = `${closed ? 'Show' : 'Hide'} ${n} (H: both)`; try { localStorage.setItem('depthmap-' + side, closed ? 'closed' : 'open'); } catch { } };
+  for (const side in SIDES) { let c = false; try { c = localStorage.getItem('depthmap-' + side) === 'closed'; } catch { } fold(side, c); $(SIDES[side][0]).onclick = () => fold(side, root.dataset[side] !== 'closed'); }
+  addEventListener('keydown', e => { if (e.key.toLowerCase() !== 'h' || e.ctrlKey || e.metaKey || e.altKey || !clip || e.target.matches('input[type=text],input[type=number],select') || document.querySelector('dialog[open]')) return; const c = root.dataset.left !== 'closed' || root.dataset.right !== 'closed'; fold('left', c); fold('right', c); });
   $('help').onclick = () => $('about').showModal(); $('about').onclick = e => { if (e.target === $('about')) $('about').close(); };
   new ResizeObserver(() => { if (fit() && !playing && !job) show(at); else if (clip) draw(); }).observe($('stage'));
 
