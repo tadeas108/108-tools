@@ -17,7 +17,7 @@ On a Windows laptop with two graphics cards Chrome normally uses the slower one.
 
 - **Depth map:** near and far limits, gamma, invert, isolate one depth, five colour scales
 - **Relight:** darken the scene and send a wave of coloured light through it, from one depth to another
-- **Animate, in every mode:** sweep from one depth to another. Pull focus, roll fog in, or run a light scan through the scene. Photos export as looping video
+- **Animate, in every mode:** sweep from one depth to another. Pull focus, roll fog in, or run a light scan through the scene. A movement curve decides where it lingers. Photos export as looping video
 - **Blur:** lens blur with a focus point you click
 - **Fog:** fog that thickens with distance
 

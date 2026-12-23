@@ -5,20 +5,46 @@ DM.palettes = { grey: 0, inferno: 1, turbo: 2, viridis: 3, magma: 4 };
 DM.style = s => !s.wave ? null : s.mode === 'light' ? 'relight' : s.mode === 'depth' ? s.waveStyle : s.fxStyle;
 /** Phase counts turns: repeating, or 0..1 once over the whole clip. */
 DM.phase = (s, t, total) => s.timing === 'once' ? Math.min(1, t / total) : t * s.waveSpeed;
-DM.turn = (s, phase) => { if (s.timing === 'once') return Math.min(1, phase); const p = phase - Math.floor(phase); return s.timing === 'bounce' ? 1 - Math.abs(2 * p - 1) : p; };
+/** Smooth curve through [time, position] points that never overshoots (monotone cubic, Fritsch-Carlson). */
+DM.spline = P => {
+  const n = P.length - 1, S = [], M = [];
+  for (let i = 0; i < n; i++) S.push((P[i + 1][1] - P[i][1]) / (P[i + 1][0] - P[i][0]));
+  for (let i = 0; i <= n; i++) M.push(i === 0 ? S[0] : i === n ? S[n - 1] : S[i - 1] * S[i] <= 0 ? 0 : 2 * S[i - 1] * S[i] / (S[i - 1] + S[i]));
+  return x => {
+    x = Math.min(1, Math.max(0, x)); let i = 0; while (i < n - 1 && x > P[i + 1][0]) i++;
+    const h = P[i + 1][0] - P[i][0], t = (x - P[i][0]) / h, u = 1 - t;
+    return P[i][1] * (1 + 2 * t) * u * u + M[i] * h * t * u * u + P[i + 1][1] * t * t * (3 - 2 * t) - M[i + 1] * h * t * t * u;
+  };
+};
+/** Movement curve: time 0..1 -> way travelled 0..1. "Time held" first slows the light down, then stops it for longer. */
+DM.curveKeys = s => { const T = Math.max(.06, s.hold / 100 * .75); return { start: [T], middle: [.5 - T / 2, .5 + T / 2], end: [1 - T], ends: [T / 2, 1 - T / 2] }[s.curve] || []; };
+DM.curve = s => {
+  const key = [s.curve, s.hold, s.curvePts].join('|'); if (DM.curve.key === key) return DM.curve.fn;
+  let fn = x => x;
+  if (s.curve === 'smooth') fn = x => x * x * (3 - 2 * x);
+  else if (s.curve === 'custom') fn = DM.spline([[0, 0], ...s.curvePts, [1, 1]]);
+  else if (s.curve !== 'even') {
+    const y = { start: [0], middle: [.5, .5], end: [1], ends: [0, 1] }[s.curve], f = DM.spline([[0, 0], ...DM.curveKeys(s).map((x, i) => [x, y[i]]), [1, 1]]), k = Math.min(1, s.hold / 40);
+    fn = x => x + (f(x) - x) * k;
+  }
+  DM.curve.key = key; return DM.curve.fn = fn;
+};
+DM.time = (s, phase) => { if (s.timing === 'once') return Math.min(1, phase); const p = phase - Math.floor(phase); return s.timing === 'bounce' ? 1 - Math.abs(2 * p - 1) : p; };
+DM.turn = (s, phase) => DM.curve(s)(DM.time(s, phase));
 /** Sweep between two depths (0 = farthest, 1 = nearest). A front runs from one to the other; there and back swaps the ends. */
 DM.scan = (s, phase) => {
   let from = 1 - s.fromD / 100, to = 1 - s.toD / 100, p = s.timing === 'once' ? Math.min(1, phase) : phase - Math.floor(phase);
-  if (s.timing === 'bounce' && (p *= 2) >= 1) { p -= 1; [from, to] = [to, from]; }
-  const dir = to < from ? -1 : 1, len = Math.max(.001, Math.abs(to - from)), trail = Math.max(.02, s.scanTrail / 100 * 1.2), w = .004 + (1 - s.waveSharp / 100) ** 2 * .09, head = p * (len + trail + 4 * w) - 2 * w;
+  const c = DM.curve(s); let go = c;
+  if (s.timing === 'bounce' && (p *= 2) >= 1) { p -= 1; [from, to] = [to, from]; go = x => 1 - c(1 - x); }
+  const dir = to < from ? -1 : 1, len = Math.max(.001, Math.abs(to - from)), trail = Math.max(.02, s.scanTrail / 100 * 1.2), w = .004 + (1 - s.waveSharp / 100) ** 2 * .09, x = p * (len + trail + 4 * w) - 2 * w, head = x > 0 && x < len ? go(x / len) * len : x;
   return { from, dir, len, trail, w, head, at: from + dir * Math.min(len, Math.max(0, head)), on: head > 0 && head < len };
 };
-DM.moved = (s, phase) => { const p = DM.turn(s, phase), e = p * p * (3 - 2 * p); return 1 - (s.fromD + (s.toD - s.fromD) * e) / 100; };
+DM.moved = (s, phase) => { return 1 - (s.fromD + (s.toD - s.fromD) * DM.turn(s, phase)) / 100; };
 /** Relight: where the light is (0 = farthest, 1 = nearest) and how bright. A repeating sweep fades at its ends so it never pops. */
 DM.lamp = (s, phase) => {
   if (!s.wave) return [1 - s.lightAt / 100, 1];
-  const p = DM.turn(s, phase), f = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
-  return [1 - (s.fromD + (s.toD - s.fromD) * p) / 100, s.timing === 'loop' ? f(p / .12) * f((1 - p) / .12) : 1];
+  const p = DM.time(s, phase), f = x => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+  return [1 - (s.fromD + (s.toD - s.fromD) * DM.turn(s, phase)) / 100, s.timing === 'loop' ? f(p / .12) * f((1 - p) / .12) : 1];
 };
 DM.limits = s => s.mode === 'depth' ? [Math.max(s.near, s.far + 1) / 100, s.far / 100] : [1, 0];
 DM.Renderer = class {

@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id), root = document.body, view = $('view');
   const DEF = { mode: 'depth', palette: 'grey', near: 100, far: 0, gamma: 1, invert: false, isolate: false, target: 70, range: 10, soft: 15, edge: 70, smooth: 0, amount: 45, focus: 75, focusRange: 6, fog: 45, fogStart: 10, sceneDepth: 20, fogColor: '#c9d1d8',
     wave: false, waveStyle: 'scan', waveDir: 'near', waveSpeed: .25, waveForce: 100, waveCount: 3, waveSharp: 70, waveOver: false,
-    scanTrail: 60, scanLines: true, lightAt: 50, lightGain: 100, lightTint: 25, lightWidth: 35, ambient: 4, shape: 50, lightColor: '#ffdcae', fxStyle: 'move', fromD: 100, toD: 0, timing: 'loop' };
+    scanTrail: 60, scanLines: true, lightAt: 50, lightGain: 100, lightTint: 25, lightWidth: 35, ambient: 4, shape: 50, lightColor: '#ffdcae', fxStyle: 'move', curve: 'even', hold: 60, curvePts: [[.5, .5]], fromD: 100, toD: 0, timing: 'loop' };
   const CTL = {
     depth: [['far', 'Far limit (black)', 0, 99, 1, '%'], ['near', 'Near limit (white)', 1, 100, 1, '%'], ['gamma', 'Gamma', .2, 4, .05, ''], ['invert', 'Invert'], ['isolate', 'Isolate one depth'],
       ['target', 'Target depth', 0, 100, 1, '%', 'isolate'], ['range', 'Tolerance', 0, 50, 1, '%', 'isolate'], ['soft', 'Softness', 0, 50, 1, '%', 'isolate']],
@@ -11,7 +11,8 @@
     fog: [['fog', 'Fog amount', 0, 100, 1, '%'], ['fogStart', 'Starts at', 0, 90, 1, '%'], ['sceneDepth', 'Scene depth (far ÷ near)', 2, 100, 1, '×'], ['fogColor', 'Fog colour']],
     wave: [['wave', 'Animate'], ['waveStyle', 'Style', { scan: 'Depth scan', light: 'Light waves', flow: 'Colour flow' }, 'inDepth'], ['fxStyle', 'Style', { move: 'Move focus / fog', scan: 'Light scan', light: 'Light waves' }, 'inFx'],
       ['fromD', 'From depth (100% = back)', 0, 100, 1, '%', 'sweep'], ['toD', 'To depth (0% = front)', 0, 100, 1, '%', 'sweep'], ['waveDir', 'Direction', { near: 'Back to front', away: 'Front to back' }, 'waves'],
-      ['timing', 'Timing', { loop: 'Repeat', bounce: 'There and back', once: 'Once over whole clip' }, 'wave'], ['waveSpeed', 'Speed', .05, 2, .05, ' /s', 'speed'], ['waveForce', 'Strength', 0, 100, 1, '%', 'light'],
+      ['timing', 'Timing', { loop: 'Repeat', bounce: 'There and back', once: 'Once over whole clip' }, 'wave'], ['waveSpeed', 'Speed', .05, 2, .05, ' /s', 'speed'],
+      ['curve', 'Movement', { even: 'Even', smooth: 'Smooth start and end', start: 'Longer at start', middle: 'Longer in the middle', end: 'Longer at end', ends: 'Longer at both ends', custom: 'Custom curve' }, 'wave'], ['hold', 'Time held', 0, 100, 1, '%', 'held'], ['waveForce', 'Strength', 0, 100, 1, '%', 'light'],
       ['scanTrail', 'Trail length', 0, 100, 1, '%', 'scan'], ['waveCount', 'Number of waves', .5, 12, .5, '', 'waves'], ['waveSharp', 'Sharpness', 0, 100, 1, '%', 'light'], ['waveOver', 'Show on original picture', 'inDepth'],
       ['scanLines', 'Depth lines', 'scan']],
     light: [['lightAt', 'Light depth (100% = back)', 0, 100, 1, '%', 'still'], ['lightGain', 'Brightness (100% = original)', 0, 400, 5, '%'], ['lightWidth', 'Light width', 0, 100, 1, '%'], ['ambient', 'Original light left', 0, 100, 1, '%'], ['shape', 'Follow surfaces', 0, 100, 1, '%'], ['lightColor', 'Light colour'], ['lightTint', 'Colour strength', 0, 100, 1, '%']],
@@ -28,6 +29,7 @@
     ? k.endsWith('Color') ? `<label class="row"><span>${label}</span><input type="color" id="s-${k}"></label>` : `<label class="row check"${min ? ` data-needs="${min}"` : ''}><span>${label}</span><input type="checkbox" id="s-${k}"></label>`
     : `<div class="ctl"${needs ? ` data-needs="${needs}"` : ''}><label for="s-${k}">${label}</label><output id="o-${k}" data-u="${unit}"></output><input type="range" id="s-${k}" min="${min}" max="${max}" step="${step}"></div>`;
   for (const g in CTL) $('g-' + g).insertAdjacentHTML('beforeend', CTL[g].map(row).join(''));
+  $('s-hold').parentNode.insertAdjacentHTML('afterend', '<div data-needs="wave"><canvas id="curve" role="img" aria-label="Movement curve. Time runs left to right, the way from the start depth to the end depth runs bottom to top."></canvas><p class="tip" data-needs="custom">Drag points. Click to add one, double-click to remove. Flat parts hold the light still.</p></div>');
   $('pal').innerHTML = Object.keys(DM.palettes).map(p => `<button type="button" data-p="${p}" title="${p}" aria-label="${p} colours"></button>`).join('');
   const lutCss = p => { if (p === 'grey') return 'linear-gradient(90deg,#000,#fff)'; const s = atob(DM.lut[p]); return 'linear-gradient(90deg,' + [0, 32, 64, 96, 128, 160, 192, 224, 255].map(i => `rgb(${[0, 1, 2].map(c => s.charCodeAt(i * 3 + c))})`).join() + ')'; };
   for (const x of $('pal').children) { x.style.background = lutCss(x.dataset.p); x.onclick = () => { set.palette = x.dataset.p; sync(); }; }
@@ -40,7 +42,7 @@
     const q = p => { let c = 0; for (let i = 0; i < 400; i++) if ((c += n[i]) >= sum * p) return i / 4; return 100; };
     set.far = Math.floor(q(.01)); set.near = Math.max(set.far + 1, Math.ceil(q(.995))); sync();
   };
-  const shown = n => { const y = DM.style(set), sweep = y === 'scan' || y === 'move' || y === 'relight'; return { still: !set.wave, inDepth: y && set.mode === 'depth', inFx: y && (set.mode === 'blur' || set.mode === 'fog'), sweep, scan: y === 'scan', waves: y === 'light' || y === 'flow', light: y && y !== 'move' && y !== 'relight', speed: y && set.timing !== 'once' }[n] ?? set[n]; };
+  const shown = n => { const y = DM.style(set), sweep = y === 'scan' || y === 'move' || y === 'relight'; return { still: !set.wave, inDepth: y && set.mode === 'depth', inFx: y && (set.mode === 'blur' || set.mode === 'fog'), sweep, scan: y === 'scan', waves: y === 'light' || y === 'flow', light: y && y !== 'move' && y !== 'relight', speed: y && set.timing !== 'once', held: y && ['start', 'middle', 'end', 'ends'].includes(set.curve), custom: y && set.curve === 'custom' }[n] ?? set[n]; };
   function sync() {
     for (const k in DEF) {
       const e = $('s-' + k), o = $('o-' + k); if (!e) continue;
@@ -52,7 +54,7 @@
     for (const m of ['depth', 'blur', 'fog', 'light']) $('g-' + m).hidden = set.mode !== m;
     for (const x of $('pal').children) x.setAttribute('aria-pressed', x.dataset.p === set.palette);
     try { localStorage.setItem('depthmap2', JSON.stringify(set)); } catch { }
-    pick(); formats(); draw(); tick();
+    pick(); formats(); draw(); tick(); graph();
   }
   const pickable = () => DM.style(set) === 'move' ? null : set.mode === 'light' ? (set.wave ? null : 'lightAt') : set.mode === 'blur' ? 'focus' : set.mode === 'depth' && set.isolate ? 'target' : null;
   function pick() { const p = pickable(); view.style.cursor = p ? 'crosshair' : ''; $('hint').textContent = p === 'focus' ? 'Click the picture to choose what stays sharp.' : p === 'lightAt' ? 'Click the picture to place the light at that depth.' : p ? 'Click the picture to choose the depth to keep.' : ''; }
@@ -61,7 +63,27 @@
   function draw() { if (!dirty) { dirty = true; requestAnimationFrame(() => { dirty = false; paint(); }); } }
   function paint() {
     if (!r || !cur || !clip) return;
-    r.depth(cur, ...range); r.render(set, 'canvas', compare ? split : -1, phase); hist();
+    r.depth(cur, ...range); r.render(set, 'canvas', compare ? split : -1, phase); hist(); graph();
+  }
+  // Movement curve editor
+  const PAD = 10, gx = x => PAD + x * ($('curve').offsetWidth - 2 * PAD), gy = y => $('curve').offsetHeight - PAD - y * ($('curve').offsetHeight - 2 * PAD);
+  function graph() {
+    const c = $('curve'), w = c.offsetWidth, h = c.offsetHeight; if (!w) return; const k = devicePixelRatio, x = c.getContext('2d'), f = DM.curve(set); if (c.width !== Math.round(w * k)) c.width = Math.round(w * k); if (c.height !== Math.round(h * k)) c.height = Math.round(h * k);
+    x.setTransform(k, 0, 0, k, 0, 0); x.clearRect(0, 0, w, h); x.strokeStyle = '#333'; x.lineWidth = 1; x.beginPath(); for (const v of [0, .25, .5, .75, 1]) { x.moveTo(gx(v), gy(0)); x.lineTo(gx(v), gy(1)); x.moveTo(gx(0), gy(v)); x.lineTo(gx(1), gy(v)); } x.stroke();
+    x.strokeStyle = '#ececec'; x.lineWidth = 2; x.beginPath(); for (let i = 0; i <= 120; i++) x.lineTo(gx(i / 120), gy(f(i / 120))); x.stroke();
+    x.fillStyle = '#a8a8a8'; x.font = '12px Archivo,system-ui,sans-serif'; x.fillText('To', gx(0) + 4, gy(1) + 14); x.textAlign = 'right'; x.fillText('Time', gx(1) - 4, gy(0) - 6); x.textAlign = 'left';
+    x.fillStyle = '#fff'; if (set.curve === 'custom') for (const [a, b] of set.curvePts) { x.beginPath(); x.arc(gx(a), gy(b), 6, 0, 7); x.fill(); }
+    const t = DM.time(set, phase); x.beginPath(); x.arc(gx(t), gy(f(t)), 4, 0, 7); x.fillStyle = '#ffb35c'; x.fill();
+  }
+  {
+    const c = $('curve'); let held = -1;
+    const pos = e => { const q = c.getBoundingClientRect(); return [(e.clientX - q.left - PAD) / (q.width - 2 * PAD), 1 - (e.clientY - q.top - PAD) / (q.height - 2 * PAD)]; };
+    const near = e => { const q = c.getBoundingClientRect(); return set.curvePts.findIndex(([a, b]) => Math.hypot(gx(a) - (e.clientX - q.left), gy(b) - (e.clientY - q.top)) < 16); };
+    const own = () => { if (set.curve === 'custom') return; const f = DM.curve(set); set.curvePts = DM.curveKeys(set).map(x => [x, f(x)]); set.curve = 'custom'; };
+    c.onpointerdown = e => { own(); held = near(e); if (held < 0 && set.curvePts.length < 10) { const [x, y] = pos(e); if (x > .02 && x < .98 && set.curvePts.every(p => Math.abs(p[0] - x) > .025)) { set.curvePts = [...set.curvePts, [x, Math.min(1, Math.max(0, y))]].sort((p, q) => p[0] - q[0]); held = near(e); } } c.setPointerCapture(e.pointerId); sync(); };
+    c.onpointermove = e => { if (held < 0) return; const [x, y] = pos(e), P = set.curvePts, lo = (P[held - 1]?.[0] ?? 0) + .02, hi = (P[held + 1]?.[0] ?? 1) - .02; set.curvePts = P.map((p, i) => i === held ? [Math.min(hi, Math.max(lo, x)), Math.min(1, Math.max(0, y))] : p); sync(); };
+    c.onpointerup = c.onpointercancel = () => { held = -1; };
+    c.ondblclick = e => { const i = near(e); if (i >= 0) { set.curvePts = set.curvePts.filter((_, j) => j !== i); sync(); } };
   }
   const span = () => clip.video ? clip.end(b) - clip.frames[a].t : +$('length').value;
   /** Live waves while paused or on a photo. During playback the phase follows the video, exactly as in the export. */
@@ -69,7 +91,7 @@
     if (beat || !set.wave) return; let last = performance.now();
     const step = now => {
       if (!set.wave) { beat = 0; phase = 0; draw(); return; }
-      if (cur && r && !playing && !job && waiting === null) { const dt = (now - last) / 1000; phase = set.timing === 'once' ? (phase % 1 + dt / span()) % 1 : phase + dt * set.waveSpeed; r.render(set, 'canvas', compare ? split : -1, phase); }
+      if (cur && r && !playing && !job && waiting === null) { const dt = (now - last) / 1000; phase = set.timing === 'once' ? (phase % 1 + dt / span()) % 1 : phase + dt * set.waveSpeed; r.render(set, 'canvas', compare ? split : -1, phase); graph(); }
       last = now; beat = requestAnimationFrame(step);
     };
     beat = requestAnimationFrame(step);
