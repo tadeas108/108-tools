@@ -110,7 +110,7 @@ async function* loop(o) {
 DM.export = async (o, signal, progress) => {
   const { clip, a, b, W, H, format, layers } = o, M = Mediabunny, grey = DM.greyOnly(layers), moving = !clip.video;
   const type = { mp4: 'video/mp4', mov: 'video/quicktime', zip: 'application/zip', png16: 'image/png', png8: 'image/png', jpg: 'image/jpeg' }[format], ext = { png16: 'png', png8: 'png' }[format] || format;
-  const tag = layers.length === 1 ? { depth: 'depth', blur: 'blur', fog: 'fog', light: 'relight' }[layers[0].s.mode] : 'edit', file = `${clip.name}_${tag}.${ext}`;
+  const tag = layers.length === 1 ? { depth: 'depth', blur: 'blur', fog: 'fog', light: 'relight', flare: 'flare', halo: 'halation' }[layers[0].s.mode] : 'edit', file = `${clip.name}_${tag}.${ext}`;
   const save = await DM.openSave(file, type); if (!save) return null;
   const dev = DM.engine.device, still = ext === 'png' || ext === 'jpg', view = still || format === 'zip' ? DM.canvas(W, H) : null;
   const r = new DM.Renderer(dev, view), c = DM.canvas(W, H);
@@ -139,7 +139,7 @@ DM.export = async (o, signal, progress) => {
       await zip.end(); if (save.stream) await save.stream.close(); else await DM.download(file, new Blob(parts, { type }));
       return { name: save.name, size };
     }
-    const fps = clip.fps || 30, bitrate = Math.round(Math.min(2e8, Math.max(2e6, W * H * fps * { small: .06, high: .16, max: .4 }[o.quality]))), quality = new M.Quality({ bitrate });
+    const fps = clip.fps || 30, bitrate = Math.round(Math.min(2e8, Math.max(2e6, W * H * fps * { small: .06, high: .16, max: .4 }[o.quality]))), quality = new M.Quality({ quantizer: { small: 25, high: 17, max: 11 }[o.quality], bitrate });    // even quality from the first frame; the bitrate is for browsers without that mode
     if (!await M.canEncodeVideo('avc', { width: W, height: H, frameRate: fps, quality })) throw new Error('This computer cannot encode H.264 at this size. Choose a smaller size or the PNG sequence.');
     const target = save.stream ? new M.StreamTarget(save.stream) : new M.BufferTarget();
     target.on('write', e => { size = Math.max(size, e.end); });

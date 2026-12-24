@@ -3,7 +3,9 @@
   const $ = id => document.getElementById(id), root = document.body, view = $('view');
   const DEF = { mode: 'depth', palette: 'grey', near: 100, far: 0, gamma: 1, invert: false, isolate: false, target: 70, range: 10, soft: 15, edge: 70, smooth: 0, amount: 45, focus: 75, focusRange: 6, fog: 45, fogStart: 10, sceneDepth: 20, fogColor: '#c9d1d8', fogKind: 'air', chillHeight: 16, chillSize: 45, flow: 40, flowDir: 'near', groundLevel: 0, takeLight: 75,
     wave: false, waveStyle: 'scan', waveDir: 'near', waveSpeed: .25, waveForce: 100, waveCount: 3, waveSharp: 70, waveOver: false,
-    scanTrail: 60, scanLines: true, lightAt: 50, lightGain: 100, lightTint: 25, lightWidth: 35, ambient: 4, shape: 50, lightColor: '#ffdcae', fxStyle: 'move', ramp: 'none', rampEdit: {}, length: 5, fromD: 100, toD: 0, timing: 'loop' };
+    scanTrail: 60, scanLines: true, lightAt: 50, lightGain: 100, lightTint: 25, lightWidth: 35, ambient: 4, shape: 50, lightColor: '#ffdcae', fxStyle: 'move', ramp: 'none', rampEdit: {}, length: 5, fromD: 100, toD: 0, timing: 'loop',
+    flareFrom: 'picture', lens: 'anamorphic', flareGain: 100, flareLimit: 88, lampX: 68, lampY: 30, lampX2: 28, lampY2: 34, lampDepth: 100, lampPower: 100, lampSize: 20, lampColor: '#fff1d6', ghosts: 100, streak: 100, streakColor: '#2f6bff', star: 0, haze: 60, fstop: '2.8', blades: 7,
+    haloGain: 100, haloSize: 100, haloLimit: 82, haloColor: '#ff6426' };
   const CTL = {
     depth: [['far', 'Far limit (black)', 0, 99, 1, '%'], ['near', 'Near limit (white)', 1, 100, 1, '%'], ['gamma', 'Gamma', .2, 4, .05, ''], ['invert', 'Invert'], ['isolate', 'Isolate one depth'],
       ['target', 'Target depth', 0, 100, 1, '%', 'isolate'], ['range', 'Tolerance', 0, 50, 1, '%', 'isolate'], ['soft', 'Softness', 0, 50, 1, '%', 'isolate']],
@@ -16,17 +18,22 @@
       ['scanTrail', 'Trail length', 0, 100, 1, '%', 'scan'], ['waveCount', 'Number of waves', .5, 12, .5, '', 'waves'], ['waveSharp', 'Sharpness', 0, 100, 1, '%', 'light'], ['waveOver', 'Show on original picture', 'inDepth'],
       ['scanLines', 'Depth lines', 'scan']],
     light: [['lightAt', 'Light depth (100% = back)', 0, 100, 1, '%', 'still'], ['lightGain', 'Brightness (100% = original)', 0, 400, 5, '%'], ['lightWidth', 'Light width', 0, 100, 1, '%'], ['ambient', 'Original light left', 0, 100, 1, '%'], ['shape', 'Follow surfaces', 0, 100, 1, '%'], ['lightColor', 'Light colour'], ['lightTint', 'Colour strength', 0, 100, 1, '%']],
+    flare: [['lens', 'Lens', { anamorphic: 'Anamorphic', vintage: 'Vintage', modern: 'Modern zoom' }, 'mode'], ['flareGain', 'Flare strength', 0, 300, 5, '%'], ['flareLimit', 'Only lights brighter than', 0, 100, 1, '%', 'pictureLight'],
+      ['lampPower', 'Light brightness', 0, 200, 5, '%', 'ownLight'], ['lampSize', 'Light size', 0, 100, 1, '%', 'ownLight'], ['lampDepth', 'Light depth (100% = back)', 0, 100, 1, '%', 'ownStill'], ['lampColor', 'Light colour', 'ownLight'],
+      ['streak', 'Streaks', 0, 300, 5, '%'], ['streakColor', 'Streak colour'], ['ghosts', 'Ghosts', 0, 300, 5, '%'], ['star', 'Star', 0, 300, 5, '%'], ['haze', 'Haze', 0, 300, 5, '%'],
+      ['fstop', 'Aperture', { 2: 'f/2, large soft ghosts', 2.8: 'f/2.8', 4: 'f/4', 5.6: 'f/5.6', 8: 'f/8', 11: 'f/11', 16: 'f/16, small and sharp' }, 'mode'], ['blades', 'Aperture blades', 5, 9, 1, '']],
+    halo: [['haloGain', 'Glow strength', 0, 300, 5, '%'], ['haloSize', 'Glow size (100% = 35 mm film)', 40, 500, 5, '%'], ['haloLimit', 'Only light brighter than', 0, 100, 1, '%'], ['haloColor', 'Glow colour']],
     all: [['edge', 'Snap to edges', 0, 100, 1, '%'], ['smooth', 'Soften', 0, 100, 1, '%']],
   };
   let set = { ...DEF }; try { Object.assign(set, JSON.parse(localStorage.getItem('depthmap2') || '{}')); } catch { }
-  let clip = null, at = 0, a = 0, b = 0, single = null, range = [0, 1], done = null, job = null, playing = false, split = .5, compare = false, r = null, cur = null, dirty = false, ready = false, autoFocus = true, waiting = null, phase = 0, beat = 0, moveTo = null, run1 = true, spot = 0, live = 0;
+  let clip = null, at = 0, a = 0, b = 0, single = null, range = [0, 1], done = null, job = null, playing = false, split = .5, compare = false, r = null, cur = null, dirty = false, ready = false, autoFocus = true, waiting = null, phase = 0, beat = 0, moveTo = null, run1 = true, spot = 0, live = 0, aimed = null, tuned = null;
   const src = DM.canvas(2, 2);
 
   // ---- layers, bottom first. `set` is always the settings object of the active one.
   const newLayer = (s, o = {}) => ({ s, on: true, op: 100, blend: 0, name: '', ...o });
   let layers = [newLayer(set)], act = 0;
   try {
-    const q = JSON.parse(localStorage.getItem('depthmap-layers') || 'null'), L = (Array.isArray(q?.list) ? q.list : []).slice(0, 8).filter(l => l?.s && ['depth', 'blur', 'fog', 'light'].includes(l.s.mode));
+    const q = JSON.parse(localStorage.getItem('depthmap-layers') || 'null'), L = (Array.isArray(q?.list) ? q.list : []).slice(0, 8).filter(l => l?.s && ['depth', 'blur', 'fog', 'light', 'flare', 'halo'].includes(l.s.mode));
     if (L.length) { layers = L.map(l => newLayer(Object.fromEntries(Object.entries(DEF).map(([k, d]) => [k, typeof l.s[k] === typeof d ? l.s[k] : d])), { on: l.on !== false, op: Math.min(100, Math.max(0, +l.op || 0)), blend: [0, 1, 2].includes(l.blend) ? l.blend : 0, name: String(l.name || '').slice(0, 40) })); act = Math.min(L.length - 1, Math.max(0, q.act | 0)); set = layers[act].s; }
   } catch { }
   const phaseOf = s => !clip ? 0 : !clip.video ? DM.photoPhase(s, spot * 30, total()) : playing ? DM.phase(s, live, clip.frames[b].t - clip.frames[a].t || 1) : s.timing === 'once' ? live / span() % 1 : live * s.waveSpeed;
@@ -37,7 +44,7 @@
   const row = ([k, label, min, max, step, unit, needs]) => min?.constructor === Object
     ? `<label class="row" data-needs="${max}"><span>${label}</span><select id="s-${k}">${Object.entries(min).map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></label>`
     : typeof min !== 'number'
-    ? k.endsWith('Color') ? `<label class="row"><span>${label}</span><input type="color" id="s-${k}"></label>` : `<label class="row check"${min ? ` data-needs="${min}"` : ''}><span>${label}</span><input type="checkbox" id="s-${k}"></label>`
+    ? k.endsWith('Color') ? `<label class="row"${min ? ` data-needs="${min}"` : ''}><span>${label}</span><input type="color" id="s-${k}"></label>` : `<label class="row check"${min ? ` data-needs="${min}"` : ''}><span>${label}</span><input type="checkbox" id="s-${k}"></label>`
     : `<div class="ctl"${needs ? ` data-needs="${needs}"` : ''}><label for="s-${k}">${label}</label><output id="o-${k}" data-u="${unit}"></output><input type="range" id="s-${k}" min="${min}" max="${max}" step="${step}"></div>`;
   for (const g in CTL) $('g-' + g).insertAdjacentHTML('beforeend', CTL[g].map(row).join(''));
   $('s-waveSpeed').parentNode.insertAdjacentHTML('afterend', `<div data-needs="wave" id="ramp"><h3>Speed ramp</h3><div id="ramps">${Object.entries(DM.ramps).map(([k, [n]]) => `<button type="button" data-r="${k}"><svg viewBox="0 0 60 34" aria-hidden="true"><path/></svg>${n}</button>`).join('')}</div>
@@ -45,16 +52,16 @@
   $('pal').innerHTML = Object.keys(DM.palettes).map(p => `<button type="button" data-p="${p}" title="${p}" aria-label="${p} colours"></button>`).join('');
   const lutCss = p => { if (p === 'grey') return 'linear-gradient(90deg,#000,#fff)'; const s = atob(DM.lut[p]); return 'linear-gradient(90deg,' + [0, 32, 64, 96, 128, 160, 192, 224, 255].map(i => `rgb(${[0, 1, 2].map(c => s.charCodeAt(i * 3 + c))})`).join() + ')'; };
   for (const x of $('pal').children) { x.style.background = lutCss(x.dataset.p); x.onclick = () => { set.palette = x.dataset.p; sync(); }; }
-  for (const k in DEF) { const e = $('s-' + k); if (e) e.oninput = () => { if (k === 'focus') autoFocus = false; set[k] = e.type === 'checkbox' ? e.checked : e.type === 'color' || e.type === 'select-one' ? e.value : +e.value; if (k === 'far' && set.near <= set.far) set.near = set.far + 1; if (k === 'wave' && set.wave && clip && !clip.video) moveTo = 'mp4'; if (k === 'near' && set.far >= set.near) set.far = set.near - 1; sync(); }; }
-  for (const x of document.querySelectorAll('[data-mode]')) x.onclick = () => { set.mode = x.dataset.mode; if (set.mode === 'light') { set.wave = true; if (clip && !clip.video) moveTo = 'mp4'; } sync(); };
-  $('reset').onclick = () => { set = { ...DEF, mode: set.mode }; autoFocus = true; centre(); sync(); };
+  for (const k in DEF) { const e = $('s-' + k); if (e) e.oninput = () => { if (k === 'focus') autoFocus = false; set[k] = e.type === 'checkbox' ? e.checked : e.type === 'color' || e.type === 'select-one' ? e.value : +e.value; if (k === 'far' && set.near <= set.far) set.near = set.far + 1; if (k === 'wave' && set.wave && clip && !clip.video) moveTo = 'mp4'; if (k === 'wave' && set.wave && ownLamp() && set.fromD === 100 && set.toD === 0) set.fromD = set.toD = set.lampDepth; if (k === 'near' && set.far >= set.near) set.far = set.near - 1; sync(); }; }
+  for (const x of document.querySelectorAll('[data-mode]')) x.onclick = () => { set.mode = x.dataset.mode; findLight(); if (set.mode === 'light') { set.wave = true; if (clip && !clip.video) moveTo = 'mp4'; } sync(); };
+  $('reset').onclick = () => { set = { ...DEF, mode: set.mode }; autoFocus = true; aimed = tuned = null; centre(); findLight(); sync(); };
   $('auto').onclick = () => {
     if (!cur) return; const n = new Float64Array(400), R = Math.max(range[1] - range[0], 1e-9); let sum = 0;
     for (const d of done ? clip.depths.slice(a, b + 1) : [cur]) d?.hist.forEach((v, i) => { n[Math.min(399, Math.max(0, Math.floor((d.lo + (i + .5) / 256 * (d.hi - d.lo) - range[0]) / R * 400)))] += v; sum += v; });
     const q = p => { let c = 0; for (let i = 0; i < 400; i++) if ((c += n[i]) >= sum * p) return i / 4; return 100; };
     set.far = Math.floor(q(.01)); set.near = Math.max(set.far + 1, Math.ceil(q(.995))); sync();
   };
-  const shown = n => { const y = DM.style(set), sweep = y === 'scan' || y === 'move' || y === 'relight'; return { still: !set.wave, chiller: set.fogKind === 'ground', air: set.fogKind !== 'ground', inDepth: y && set.mode === 'depth', inFx: y && (set.mode === 'blur' || set.mode === 'fog'), sweep, scan: y === 'scan', waves: y === 'light' || y === 'flow', light: y && y !== 'move' && y !== 'relight', speed: y && set.timing !== 'once' }[n] ?? set[n]; };
+  const shown = n => { const y = DM.style(set), sweep = y === 'scan' || y === 'move' || y === 'relight' || y === 'glow', own = set.flareFrom === 'own'; return { still: !set.wave, ownLight: own, pictureLight: !own, ownStill: own && !set.wave, chiller: set.fogKind === 'ground', air: set.fogKind !== 'ground', inDepth: y && set.mode === 'depth', inFx: y && (set.mode === 'blur' || set.mode === 'fog'), sweep, scan: y === 'scan', waves: y === 'light' || y === 'flow', light: y && y !== 'move' && y !== 'relight' && !(ownLamp()), speed: y && set.timing !== 'once' }[n] ?? set[n]; };
   for (const x of document.querySelectorAll('[data-fog]')) x.onclick = () => { set.fogKind = x.dataset.fog; if (DM.moving(set) && clip && !clip.video) moveTo = 'mp4'; sync(); };
   const presets = DM.presets({
     DEF, get: () => set,
@@ -64,7 +71,7 @@
       set = { ...set, ...v, rampEdit: edit }; beat0 = -1; sync();
     },
   });
-  const label = s => ({ depth: 'Depth map', blur: 'Blur', fog: s.fogKind === 'ground' ? 'Fog chiller' : 'Fog', light: 'Relight' })[s.mode];
+  const label = s => ({ depth: 'Depth map', blur: 'Blur', fog: s.fogKind === 'ground' ? 'Fog chiller' : 'Fog', light: 'Relight', flare: 'Lens flare', halo: 'Halation' })[s.mode];
   const pickLayer = i => { layers[act].s = set; act = i; set = layers[i].s; beat0 = -1; sync(); };
   function drawLayers() {
     const box = $('layers'); if (box.querySelector('input')) return; box.textContent = '';
@@ -83,7 +90,7 @@
   }
   function moveLayer(from, to) { if (from === to || !layers[from] || !layers[to]) return; layers[act].s = set; const cur = layers[act], [l] = layers.splice(from, 1); layers.splice(to, 0, l); act = layers.indexOf(cur); sync(); }
   const insert = l => { layers[act].s = set; layers.splice(act + 1, 0, l); if (DM.moving(l.s) && clip && !clip.video) moveTo = 'mp4'; pickLayer(act + 1); };
-  $('l-add').onchange = e => { const [mode, kind] = e.target.value.split('-'); e.target.value = ''; if (mode) insert(newLayer({ ...DEF, mode, fogKind: kind || 'air', wave: mode === 'light', length: set.length, focus: set.focus })); };
+  $('l-add').onchange = e => { const [mode, kind] = e.target.value.split('-'); e.target.value = ''; if (mode) insert(newLayer({ ...DEF, mode, fogKind: kind || 'air', wave: mode === 'light', length: set.length, focus: set.focus })); findLight(); sync(); };
   $('l-copy').onclick = () => insert({ ...layers[act], s: structuredClone(set) }); $('l-up').onclick = () => moveLayer(act, act + 1); $('l-down').onclick = () => moveLayer(act, act - 1);
   $('l-del').onclick = () => { if (layers.length < 2) return; layers.splice(act, 1); act = Math.max(0, act - 1); set = layers[act].s; beat0 = -1; sync(); };
   $('l-op').oninput = e => { layers[act].op = +e.target.value; sync(); }; $('l-blend').onchange = e => { layers[act].blend = +e.target.value; sync(); };
@@ -97,13 +104,45 @@
     for (const x of document.querySelectorAll('[data-needs]')) x.hidden = !shown(x.dataset.needs);
     for (const x of document.querySelectorAll('[data-mode]')) x.setAttribute('aria-pressed', x.dataset.mode === set.mode);
     for (const x of document.querySelectorAll('[data-fog]')) x.setAttribute('aria-pressed', x.dataset.fog === (set.fogKind === 'ground' ? 'ground' : 'air'));
-    for (const m of ['depth', 'blur', 'fog', 'light']) $('g-' + m).hidden = set.mode !== m;
+    for (const x of document.querySelectorAll('[data-lamp]')) x.setAttribute('aria-pressed', x.dataset.lamp === (set.flareFrom === 'own' ? 'own' : 'picture'));
+    for (const m of ['depth', 'blur', 'fog', 'light', 'flare', 'halo']) $('g-' + m).hidden = set.mode !== m;
     for (const x of $('pal').children) x.setAttribute('aria-pressed', x.dataset.p === set.palette);
     try { localStorage.setItem('depthmap2', JSON.stringify(set)); localStorage.setItem('depthmap-layers', JSON.stringify({ list: layers, act })); } catch { }
-    pick(); formats(); draw(); tick(); ramps(); bar(); presets.draw(); drawLayers();
+    pick(); lamps(); formats(); draw(); tick(); ramps(); bar(); presets.draw(); drawLayers();
   }
   const pickable = () => DM.style(set) === 'move' ? null : set.mode === 'light' ? (set.wave ? null : 'lightAt') : set.mode === 'blur' ? 'focus' : set.mode === 'depth' && set.isolate ? 'target' : null;
-  function pick() { const p = pickable(); view.style.cursor = p ? 'crosshair' : ''; $('hint').textContent = p === 'focus' ? 'Click the picture to choose what stays sharp.' : p === 'lightAt' ? 'Click the picture to place the light at that depth.' : p ? 'Click the picture to choose the depth to keep.' : ''; }
+  function pick() { const p = pickable(); view.style.cursor = p ? 'crosshair' : ''; $('hint').textContent = p === 'focus' ? 'Click the picture to choose what stays sharp.' : p === 'lightAt' ? 'Click the picture to place the light at that depth.' : p ? 'Click the picture to choose the depth to keep.' : ownLamp() ? (set.wave ? 'Drag the two points on the picture: the light travels from Start to End.' : 'Click or drag on the picture to place the light. Nearer things hide it.') : set.mode === 'flare' ? 'Flares come from the brightest lights in the picture.' : ''; }
+
+  // ---- the placed light of a lens flare: one point, or start and end when it moves
+  const ownLamp = () => set.mode === 'flare' && set.flareFrom === 'own';
+  /** A picture without any lamp gets one, so choosing the effect always shows something. */
+  function findLight() {
+    if (set.mode === 'halo' && cur && tuned !== clip) { tuned = clip; set.haloLimit = DM.glowLimit(src); }
+    if (set.mode === 'flare' && set.flareFrom === 'picture' && cur && !DM.hasLight(src)) { set.flareFrom = 'own'; aimLight(); }
+  }
+  /** First place for an own light: a deep opening in the upper part, at the depth found there, so nearer things pass in front of it. */
+  function aimLight() {
+    if (!cur || aimed === clip) return; aimed = clip; let best = 9; const R = Math.max(range[1] - range[0], 1e-9), d = (x, y) => (cur.lo + cur.data[Math.min(cur.h - 1, y * cur.h | 0) * cur.w + Math.min(cur.w - 1, x * cur.w | 0)] / 65535 * (cur.hi - cur.lo) - range[0]) / R;
+    for (let y = .12; y < .56; y += .03) for (let x = .14; x < .87; x += .03) {
+      let top = 0, sum = 0; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) { const v = d(x + i * .008, y + j * .012); sum += v; top = Math.max(top, v); }
+      const cost = sum / 25 + .3 * Math.abs(y - .3) + .12 * Math.abs(Math.abs(x - .5) - .18); if (cost < best) { best = cost; Object.assign(set, { lampX: Math.round(x * 1000) / 10, lampY: Math.round(y * 1000) / 10, lampX2: Math.round((1 - x) * 1000) / 10, lampY2: Math.round(y * 1000) / 10 + 4, lampDepth: Math.max(0, Math.floor(99 - top * 100)) }); }
+    }
+  }
+  function lamps() {
+    const own = ownLamp(), two = own && set.wave; $('lamp-1').hidden = !own; $('lamp-2').hidden = !two; $('lamp-way').toggleAttribute('hidden', !two); view.style.cursor = own ? 'crosshair' : view.style.cursor; view.style.touchAction = own ? 'none' : '';
+    for (const [id, x, y] of [['lamp-1', set.lampX, set.lampY], ['lamp-2', set.lampX2, set.lampY2]]) { $(id).style.left = x + '%'; $(id).style.top = y + '%'; } $('lamp-1').dataset.t = two ? 'Start' : '';
+    const l = $('lamp-way').firstElementChild; l.setAttribute('x1', set.lampX); l.setAttribute('y1', set.lampY); l.setAttribute('x2', set.lampX2); l.setAttribute('y2', set.lampY2);
+  }
+  {
+    const put = (e, n) => { const q = view.getBoundingClientRect(), lim = v => Math.round(Math.min(100, Math.max(0, v)) * 10) / 10; set['lampX' + n] = lim((e.clientX - q.left) / q.width * 100); set['lampY' + n] = lim((e.clientY - q.top) / q.height * 100); sync(); };
+    const drags = (el, n) => { el.onpointerdown = e => { if (e.button || !ownLamp() || !cur || (el === view && set.wave)) return; e.preventDefault(); el.focus?.(); el.setPointerCapture(e.pointerId); if (el === view) set.lampDepth = 100 - Math.round(Math.min(1, Math.max(0, depthAt(e))) * 100); put(e, n); aimed = clip; el.onpointermove = m => put(m, n); }; el.onpointerup = el.onpointercancel = () => { el.onpointermove = null; }; };
+    drags(view, ''); drags($('lamp-1'), ''); drags($('lamp-2'), '2');
+    for (const [id, n] of [['lamp-1', ''], ['lamp-2', '2']]) $(id).onkeydown = e => { const d = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key]; if (!d) return; e.preventDefault(); e.stopPropagation(); const lim = v => Math.min(100, Math.max(0, v)); set['lampX' + n] = lim(set['lampX' + n] + d[0]); set['lampY' + n] = lim(set['lampY' + n] + d[1]); sync(); };
+    for (const x of document.querySelectorAll('[data-lamp]')) x.onclick = () => { set.flareFrom = x.dataset.lamp; if (ownLamp()) aimLight(); sync(); };
+    // Each lens starts with its typical look; every part can be changed afterwards.
+    const TYPICAL = { anamorphic: { streak: 100, ghosts: 100, star: 0, haze: 60, fstop: '2.8' }, vintage: { streak: 0, ghosts: 120, star: 0, haze: 120, fstop: '4' }, modern: { streak: 0, ghosts: 100, star: 100, haze: 40, fstop: '11' } };
+    $('s-lens').onchange = () => { Object.assign(set, TYPICAL[set.lens]); sync(); };
+  }
 
   // ---- picture
   function draw() { if (!dirty) { dirty = true; requestAnimationFrame(() => { dirty = false; paint(); }); } }
@@ -211,7 +250,7 @@
       const n = await DM.open(file); clip?.close(); clip = n; autoFocus = true; single = cur = done = null; at = a = 0; b = n.frames.length - 1;
       root.dataset.view = 'work'; DM.intro.stop();
       $('name').textContent = file.name; $('info').textContent = `${n.width} × ${n.height}` + (n.video ? ` · ${+n.fps.toFixed(3)} fps · ${n.frames.length} frames` : '');
-      spot = 0; run1 = true; bar(); $('q-video').hidden = !n.video; $('q-photo').hidden = n.video;  $('audio-row').hidden = !n.audio; formats(true); sizes(); fit(); state(); say('Estimating depth'); await show(0);
+      spot = 0; run1 = true; bar(); $('q-video').hidden = !n.video; $('q-photo').hidden = n.video;  $('audio-row').hidden = !n.audio; formats(true); sizes(); fit(); state(); say('Estimating depth'); await show(0); findLight(); sync(); setTimeout(() => r.warm(), 400);
     } catch (e) { fail(e); }
     say(''); state();
   }

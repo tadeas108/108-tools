@@ -1,17 +1,20 @@
 'use strict';
-// Presets. Each belongs to one effect and switches to it. A preset holds the look and the animation of one mode, never the focus point, because that depends on the picture.
+// Presets. Each belongs to one effect and switches to it. A preset holds the look and the animation of one mode, never the focus point or the place of a light, because those depend on the picture.
 DM.presetKeys = {
   all: ['wave', 'timing', 'waveSpeed', 'fromD', 'toD', 'ramp', 'waveForce', 'scanTrail', 'waveSharp', 'waveCount', 'waveDir', 'scanLines', 'edge', 'smooth'],
   depth: ['palette', 'near', 'far', 'gamma', 'invert', 'isolate', 'target', 'range', 'soft', 'waveStyle', 'waveOver'],
   blur: ['amount', 'focusRange', 'fxStyle'],
   fog: ['fog', 'fogStart', 'sceneDepth', 'fogColor', 'fxStyle', 'fogKind', 'chillHeight', 'chillSize', 'flow', 'flowDir', 'groundLevel', 'takeLight'],
   light: ['lightAt', 'lightGain', 'lightTint', 'lightWidth', 'ambient', 'shape', 'lightColor'],
+  flare: ['flareFrom', 'lens', 'flareGain', 'flareLimit', 'lampPower', 'lampSize', 'lampColor', 'ghosts', 'streak', 'streakColor', 'star', 'haze', 'fstop', 'blades'],
+  halo: ['haloGain', 'haloSize', 'haloLimit', 'haloColor'],
 };
 DM.builtIn = {
   light: [['Dark room', { wave: true, lightWidth: 24, ambient: 3, waveSpeed: .2 }], ['Cold sweep', { wave: true, timing: 'bounce', lightColor: '#7fb8ff', lightTint: 70, waveSpeed: .15 }]],
   fog: [['Rolling in', { fog: 60, wave: true, timing: 'once' }]],
   blur: [['Focus pull', { wave: true, timing: 'once' }]],
   depth: [['Scanner', { wave: true }]],
+  flare: [], halo: [],
 };
 /** `api`: { DEF, get(), apply(values) } */
 DM.presets = api => {
@@ -26,6 +29,7 @@ DM.presets = api => {
       else if (typeof x === 'number') x = Number.isFinite(x) ? e ? Math.min(+e.max, Math.max(+e.min, x)) : x : d;
       else if (k.endsWith('Color')) x = /^#[0-9a-f]{6}$/i.test(x) ? x : d;
       else if (k === 'fogKind') x = x === 'ground' ? x : 'air';
+      else if (k === 'flareFrom') x = x === 'own' ? x : 'picture';
       else if (k === 'palette') x = x in DM.palettes ? x : d;
       else if (k === 'ramp') x = Object.hasOwn(DM.ramps, x) ? x : d;
       else if (e?.tagName === 'SELECT') x = [...e.options].some(q => q.value === x) ? x : d;
@@ -41,7 +45,7 @@ DM.presets = api => {
   const now = () => { const s = api.get(); return clean(s.mode, { ...s, rampPts: s.rampEdit[s.ramp] }); };
   const say = t => { $('preset-note').textContent = t; };
   const add = p => { mine = [p, ...mine.filter(q => id(q) !== id(p))]; };
-  const TAG = { depth: 'depth', blur: 'blur', fog: 'fog', light: 'relight' }, id = p => p.mode + '/' + p.name;
+  const TAG = { depth: 'depth', blur: 'blur', fog: 'fog', light: 'relight', flare: 'lens flare', halo: 'halation' }, id = p => p.mode + '/' + p.name;
   // One list for every effect: own presets first, then the ready-made ones that were not deleted.
   function draw() {
     const s = api.get(), cur = JSON.stringify(now()), box = $('presets'); box.textContent = '';

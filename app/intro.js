@@ -4,7 +4,7 @@
 {
   const v = document.getElementById('intro'), box = document.getElementById('fx'), LENGTH = 10;
   // [name, second at which it takes over]
-  const SHOW = [['Depth map', .71], ['Colour flow', 1.74], ['Depth scan', 2.88], ['Light waves', 4.05], ['Blur', 5.05], ['Fog', 6.17], ['Fog chiller', 7.2], ['Relight', 8.3], ['', 9.54]];
+  const SHOW = [['Depth map', .56], ['Colour flow', 1.42], ['Depth scan', 2.36], ['Light waves', 3.36], ['Blur', 4.24], ['Fog', 5.2], ['Fog chiller', 6.08], ['Relight', 6.98], ['Lens flare', 7.9], ['Halation', 8.84], ['', 9.66]];
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches, F = .16;
   const names = still ? [] : SHOW.slice(0, -1).map(([name, from], i) => {
     const e = document.createElement('span'), to = SHOW[i + 1][1], at = t => Math.min(1, Math.max(0, t / LENGTH)); e.textContent = name; box.append(e);

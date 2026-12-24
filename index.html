@@ -5,7 +5,7 @@
 <title>108 tools</title>
 <meta name="claude:search" content="A tool that turns a video or photo into a depth map in the browser. Open an MP4, MOV or JPEG, calculate depth, adjust near and far limits, isolate a depth, blur the background or add fog, then export video, PNG or JPEG. Dark neutral grey editor with a large preview and one settings panel.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="app/fonts.css?v=32">
+<link rel="stylesheet" href="app/fonts.css?v=33">
 <style>
 /* The interface follows the depth map: the nearest thing (the main button) is white, the farthest is black. */
 :root{color-scheme:dark;--far:#0c0c0c;--wall:#1b1b1b;--desk:#2a2a2a;--edge:#3d3d3d;--mid:#a8a8a8;--ink:#ececec;--near:#fff}
@@ -23,6 +23,9 @@ main{position:relative;display:grid;grid-template-rows:minmax(0,1fr) auto}
 #frame{position:relative}#view{display:block;width:100%;height:100%}
 #split{position:absolute;inset:0 auto 0 50%;width:32px;margin-left:-16px;min-height:0;padding:0;background:none!important;border-radius:0;cursor:ew-resize;touch-action:none}
 #split::before{content:"";position:absolute;inset:0 15px;background:#fff;box-shadow:0 0 0 1px #0008}#split::after{content:"";position:absolute;left:4px;top:50%;width:24px;height:24px;margin-top:-12px;border-radius:50%;background:#fff;box-shadow:0 1px 6px #000a}
+/* Points for a placed light: a ring, so the light inside stays visible. */
+.lamp{position:absolute;width:34px;height:34px;min-height:0;margin:-17px 0 0 -17px;padding:0;border-radius:50%;background:none!important;border:2.5px solid #fff;box-shadow:0 0 0 1.5px #000a,inset 0 0 0 1.5px #000a;cursor:grab;touch-action:none}.lamp:active{cursor:grabbing}.lamp::after{content:attr(data-t);position:absolute;left:50%;top:38px;transform:translateX(-50%);padding:2px 8px;border-radius:4px;background:#000c;font-size:13px;font-weight:600;white-space:nowrap}.lamp[data-t=""]::after{display:none}
+#lamp-way{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}#lamp-way line{stroke:#fff;stroke-width:1.5;stroke-dasharray:5 6;opacity:.8}#frame:not(:hover) :is(.lamp:not(:focus-visible),#lamp-way){opacity:.75}[data-job="1"] :is(.lamp,#lamp-way){display:none}
 #preview{position:absolute;left:10px;top:10px;padding:4px 10px;border-radius:4px;background:#000c;font-size:13px}
 #time{padding:0 14px 12px;display:grid;gap:6px}.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.bar .sp{flex:1}#clock{font-variant-numeric:tabular-nums}#sel{color:var(--mid)}
 input[type=range]{appearance:none;width:100%;height:28px;margin:0;background:none;cursor:pointer}
@@ -34,7 +37,7 @@ input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(
 #scrub::-webkit-slider-thumb{width:6px;height:24px;margin-top:-7px;border-radius:2px}
 aside{background:var(--wall);display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 #panel{overflow:auto;padding:14px 16px;display:grid;gap:16px;align-content:start;scrollbar-color:var(--edge) transparent}
-.modes{display:grid;grid-template-columns:1.35fr .8fr .8fr 1fr;gap:4px}.modes button{padding:0 2px}.kinds{display:grid;grid-template-columns:1fr 1fr;gap:4px}
+.modes{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}.modes button{padding:0 2px}.kinds{display:grid;grid-template-columns:1fr 1fr;gap:4px}
 section{display:grid;gap:8px}section>h2{font-size:15px;font-weight:600}.head{display:flex;gap:6px;align-items:center}.head h2{flex:1;font-size:15px;font-weight:600}.head button{min-height:30px;padding:0 10px;font-size:14px}
 .ctl{display:grid;grid-template-columns:1fr auto;column-gap:10px}.ctl input{grid-column:1/-1}.ctl output{font-variant-numeric:tabular-nums;color:var(--mid)}
 .row{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px;min-height:36px}.row select{max-width:190px}
@@ -75,27 +78,29 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
 <nav id="left" aria-label="Presets">
     <section id="g-presets"><button type="button" id="fold" class="fold" aria-expanded="true" aria-controls="preset-body"><span>Presets</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3 3 8l5 5M13 3 8 8l5 5"/></svg></button><div id="preset-body"><form id="preset-form"><input type="text" id="preset-name" maxlength="40" placeholder="New preset" aria-label="Preset name" autocomplete="off"><button type="submit">Save</button></form><div class="bar"><button type="button" id="preset-out" title="Save all your presets to a file">Export</button><button type="button" id="preset-in" title="Load presets from a file">Import</button></div><p id="preset-note" role="status"></p><div id="presets"></div><button type="button" id="preset-back" hidden>Restore ready-made</button></div><input type="file" id="preset-file" accept=".json,application/json" hidden></section>
 <section id="g-layers"><button type="button" id="fold-y" class="fold" aria-expanded="true" aria-controls="layer-body"><span>Layers</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3 3 8l5 5M13 3 8 8l5 5"/></svg></button>
-<div id="layer-body"><select id="l-add" aria-label="Add layer"><option value="">+ Add layer</option><option value="light">Relight</option><option value="fog-ground">Fog chiller</option><option value="fog">Fog</option><option value="blur">Blur</option><option value="depth">Depth map</option></select>
+<div id="layer-body"><select id="l-add" aria-label="Add layer"><option value="">+ Add layer</option><option value="halo">Halation</option><option value="flare">Lens flare</option><option value="light">Relight</option><option value="fog-ground">Fog chiller</option><option value="fog">Fog</option><option value="blur">Blur</option><option value="depth">Depth map</option></select>
 <div id="layers"></div><div class="ctl"><label for="l-op">Opacity</label><output id="o-l-op"></output><input type="range" id="l-op" min="0" max="100"></div>
 <label class="row"><span>Blend</span><select id="l-blend"><option value="0">Normal</option><option value="1">Screen</option><option value="2">Multiply</option></select></label>
 <div class="tools"><button type="button" id="l-up" title="Move layer up">Up</button><button type="button" id="l-down" title="Move layer down">Down</button><button type="button" id="l-copy" title="Duplicate layer">Copy</button><button type="button" id="l-del" title="Delete layer">Delete</button></div></div></section>
 </nav>
 <main>
   <div id="grip-l" class="grip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of the presets panel" title="Drag to resize, double-click to reset"></div><div id="grip-r" class="grip" role="separator" aria-orientation="vertical" tabindex="0" aria-label="Width of the settings panel" title="Drag to resize, double-click to reset"></div>
-  <div id="start"><video id="intro" poster="app/intro.jpg?v=32" muted loop playsinline preload="auto" disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true"><source src="app/intro.webm?v=32" type="video/webm"></video><div id="fx" aria-hidden="true"></div><button type="button" id="drop"><b>Open a video or photo</b><span>MP4, MOV or JPEG. Drop it here or click to choose.</span><span>Your files never leave this computer.</span><span id="boot">Loading</span></button></div>
-  <div id="stage"><div id="frame"><canvas id="view"></canvas><div id="preview">Quick look at this frame. Calculate the clip for steady depth.</div><button type="button" id="split" aria-label="Compare position, original on the left" hidden></button></div></div>
+  <div id="start"><video id="intro" poster="app/intro.jpg?v=33" muted loop playsinline preload="auto" disablepictureinpicture disableremoteplayback tabindex="-1" aria-hidden="true"><source src="app/intro.webm?v=33" type="video/webm"></video><div id="fx" aria-hidden="true"></div><button type="button" id="drop"><b>Open a video or photo</b><span>MP4, MOV or JPEG. Drop it here or click to choose.</span><span>Your files never leave this computer.</span><span id="boot">Loading</span></button></div>
+  <div id="stage"><div id="frame"><canvas id="view"></canvas><div id="preview">Quick look at this frame. Calculate the clip for steady depth.</div><svg id="lamp-way" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true" hidden><line vector-effect="non-scaling-stroke"/></svg><button type="button" id="lamp-1" class="lamp" data-t="" aria-label="Light. Arrow keys move it" hidden></button><button type="button" id="lamp-2" class="lamp" data-t="End" aria-label="Where the light ends. Arrow keys move it" hidden></button><button type="button" id="split" aria-label="Compare position, original on the left" hidden></button></div></div>
   <div id="time"><input type="range" id="scrub" class="lock" min="0" step="1" aria-label="Frame"><div class="bar"><button type="button" id="play">Play</button><span id="clock"></span><span class="sp"></span><span id="sel"></span><span id="lengths" hidden><span>Length</span><button type="button" class="lock" data-len="3">3 s</button><button type="button" class="lock" data-len="5">5 s</button><button type="button" class="lock" data-len="10">10 s</button><button type="button" class="lock" data-len="15">15 s</button><input type="number" id="length" class="lock" min="1" max="60" step="0.5" value="5" aria-label="Length in seconds"><span>s</span></span><button type="button" id="in" class="lock" title="I">Set start</button><button type="button" id="out" class="lock" title="O">Set end</button></div></div>
 </main>
 <aside>
   <button type="button" id="fold-r" class="fold" aria-expanded="true" aria-controls="panel act"><span>Settings</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3 3 8l5 5M13 3 8 8l5 5"/></svg></button>
   <div id="panel">
-    <div class="modes"><button type="button" data-mode="depth">Depth map</button><button type="button" data-mode="blur">Blur</button><button type="button" data-mode="fog">Fog</button><button type="button" data-mode="light">Relight</button></div>
+    <div class="modes"><button type="button" data-mode="depth">Depth map</button><button type="button" data-mode="blur">Blur</button><button type="button" data-mode="fog">Fog</button><button type="button" data-mode="light">Relight</button><button type="button" data-mode="flare">Lens flare</button><button type="button" data-mode="halo">Halation</button></div>
     <p id="hint"></p>
     <section id="g-wave"><h2>Animate</h2></section>
     <section id="g-depth"><h2>Colours</h2><div id="pal"></div><div class="head"><h2>Levels</h2><button type="button" id="auto">Auto</button></div><canvas id="hist" role="img" aria-label="How much of the frame is at each depth, far on the left, near on the right"></canvas></section>
     <section id="g-blur"><h2>Lens blur</h2></section>
     <section id="g-fog"><h2>Fog</h2><div class="kinds"><button type="button" data-fog="air">Depth fog</button><button type="button" data-fog="ground">Fog chiller</button></div></section>
     <section id="g-light"><h2>Light</h2></section>
+    <section id="g-flare"><h2>Lens flare</h2><div class="kinds"><button type="button" data-lamp="picture">Lights in picture</button><button type="button" data-lamp="own">My own light</button></div></section>
+    <section id="g-halo"><h2>Halation</h2></section>
     <section id="g-all"><div class="head"><h2>Clean-up</h2><button type="button" id="reset">Reset all</button></div></section>
     <button type="button" id="compare" aria-pressed="false">Compare with original</button>
     <p id="gpu"></p>
@@ -128,8 +133,10 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
 <h3>Fog</h3><p>I = J·t + A·(1 − t), with t = e<sup>−βz</sup>: light from an object fades exponentially with distance and fog light replaces it (<a href="https://people.csail.mit.edu/kaiming/publications/pami10dehaze.pdf">He et al.</a>). Real distances are unknown, so you set how deep the scene is.</p>
 <h3>Fog chiller</h3><p>On flat ground 1 ÷ distance changes evenly across the picture. That finds the ground in the depth map, and the height of every point above it. The fog is a thin layer over the ground, summed along each line of sight.</p>
 <h3>Relight</h3><p>A curtain of light moves through the scene. How much a point receives depends on its depth and on how its surface faces the light, both taken from the depth map. Things nearer than the light become silhouettes. Objects do not cast shadows on each other.</p>
-<h3>Limits</h3><p>It is an estimate. Glass and reflections are the hardest cases, and very thin objects can lose detail.</p>
+<h3>Lens flare</h3><p>Every glass surface reflects some light: about 4% when bare, under 0.5% with the best coatings (<a href="https://docs.imatest.com/docs/veilingglare">Imatest</a>). Light that is reflected twice reaches the picture as a ghost in the shape of the aperture, tinted by the coating. The ghosts are calculated from the surfaces of two real lens designs, one of them the f/1.7 lens in <a href="https://patents.google.com/patent/US2784643A/en">US patent 2,784,643</a>. The star is <a href="https://en.wikipedia.org/wiki/Diffraction_spike">diffraction at the aperture blades</a>: an even number gives that many rays, an odd number twice as many. A light you place yourself goes dark behind nearer things, because the depth map knows what is in front.</p>
+<h3>Halation</h3><p>On film, very bright light goes through every layer, bounces off the back of the film and exposes it a second time from behind. The red layer is reached first, so the glow is red to orange. A dark <a href="https://en.wikipedia.org/wiki/Anti-halation_backing">anti-halation backing</a> normally stops this. The size of the glow comes from the thickness of the film base, which is much the same for every format, so it looks larger on small film.</p>
+<h3>Limits</h3><p>It is an estimate. Glass and reflections are the hardest cases, and very thin objects can lose detail. A photo does not record how bright a lamp really was, so the strength of flares and halation is a matter of taste.</p>
 <button type="button" onclick="this.closest('dialog').close()">Close</button></dialog>
-<script src="app/core.js?v=32"></script><script src="app/palettes.js?v=32"></script><script src="app/depth.js?v=32"></script><script src="app/render.js?v=32"></script><script src="app/media.js?v=32"></script><script src="app/intro.js?v=32"></script><script src="app/presets.js?v=32"></script><script src="app/ui.js?v=32"></script>
+<script src="app/core.js?v=33"></script><script src="app/palettes.js?v=33"></script><script src="app/depth.js?v=33"></script><script src="app/render.js?v=33"></script><script src="app/lens.js?v=33"></script><script src="app/media.js?v=33"></script><script src="app/intro.js?v=33"></script><script src="app/presets.js?v=33"></script><script src="app/ui.js?v=33"></script>
 </body>
 </html>

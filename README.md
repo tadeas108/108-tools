@@ -17,6 +17,8 @@ On a Windows laptop with two graphics cards Chrome normally uses the slower one.
 
 - **Depth map:** near and far limits, gamma, invert, isolate one depth, five colour scales
 - **Relight:** darken the scene and send a wave of coloured light through it, from one depth to another
+- **Lens flare:** ghosts, star, haze and anamorphic streaks, calculated from real lens designs. They come from the lights in the picture, or from a light you place and move, which nearer things hide
+- **Halation:** the red-orange glow around bright light on film
 - **Animate, in every mode:** sweep from one depth to another. Pull focus, roll fog in, or run a light scan through the scene. A speed ramp (Montage, Hero, Bullet, Jump cut, Flash in, Flash out or your own, 0.1x to 10x) decides where it rushes and where it lingers. Photos export as looping video
 - **Layers:** stack several effects, each with its own settings, animation, opacity and blend mode
 - **Presets:** one list of ready-made looks and your own, each marked with its effect, which you can export to a file and import elsewhere
@@ -32,6 +34,8 @@ On a Windows laptop with two graphics cards Chrome normally uses the slower one.
 | Edges | [Joint bilateral upsampling](https://www.microsoft.com/en-us/research/?p=156388) |
 | Blur | Thin-lens disc, linear in inverse depth ([Wadhwa et al. 2018](https://arxiv.org/abs/1806.04171)), mixed in linear light |
 | Fog | I = J·t + A·(1 − t), t = e^(−βz) |
+| Lens flare | Ghosts from paraxial ray matrices ([Lee and Eisemann 2013](https://diglib.eg.org/handle/10.1111/v32i4pp001-006)) through two real lens designs, one from [US patent 2,784,643](https://patents.google.com/patent/US2784643A/en); star from the diffraction pattern of the aperture, summed over the visible wavelengths |
+| Halation | Reflection at the back of the film base, with the ring at 2·t·tan(asin(1/n)) for a base of thickness t, mostly in the red layer |
 
 The result is *relative inverse depth*. It shows what is nearer, not distances in metres.
 

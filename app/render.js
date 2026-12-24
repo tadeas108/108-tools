@@ -1,8 +1,10 @@
 'use strict';
 // Turns a frame plus its depth into the final picture on the GPU.
 DM.palettes = { grey: 0, inferno: 1, turbo: 2, viridis: 3, magma: 4 };
-/** Animation style in the current mode: 'scan' | 'light' | 'flow' | 'move' (focus or fog travels) | null */
-DM.style = s => !s.wave ? null : s.mode === 'light' ? 'relight' : s.mode === 'depth' ? s.waveStyle : s.fxStyle;
+/** Effects that happen inside the camera, see lens.js. */
+DM.inLens = s => s.mode === 'flare' || s.mode === 'halo';
+/** Animation style in the current mode: 'scan' | 'light' | 'flow' | 'move' (focus or fog travels) | 'glow' (flares light up by depth, or the light travels) | null */
+DM.style = s => !s.wave ? null : s.mode === 'light' ? 'relight' : s.mode === 'depth' ? s.waveStyle : DM.inLens(s) ? 'glow' : s.fxStyle;
 /** Phase counts turns: repeating, or 0..1 once over the whole clip. */
 DM.phase = (s, t, total) => s.timing === 'once' ? Math.min(1, t / total) : t * s.waveSpeed;
 /** Speed ramps. Points are [place on the way 0..1, speed level 0..1]; level .5 is 1x, 0 is 0.1x, 1 is 10x. */
@@ -75,9 +77,10 @@ DM.Renderer = class {
     const r = Math.max(max - min, 1e-9); this.scale = (d.hi - d.lo) / 65535 / r; this.bias = (d.lo - min) / r;
     const g = d.plane; this.plane = g ? [g[0] / r, g[1] / r, (g[2] - min) / r] : [0, 1, 0];
   }
+  plan(entry, format) { return { layout: 'auto', vertex: { module: this.mod, entryPoint: 'vs' }, fragment: { module: this.mod, entryPoint: entry, targets: [].concat(format).map(format => ({ format })) } }; }
   pass(enc, entry, target, format, binds, swap = {}) {
-    const p = this.pipes[entry + format] ??= this.dev.createRenderPipeline({ layout: 'auto', vertex: { module: this.mod, entryPoint: 'vs' }, fragment: { module: this.mod, entryPoint: entry, targets: [].concat(format).map(format => ({ format })) } });
-    const t = this.tex, res = { 0: { buffer: this.uni }, 1: this.smp }, names = { 2: 'src', 3: 'dep', 4: 'guide', 5: 'd', 6: 'd2', 7: 'half', 8: 'far', 9: 'near', 10: 'pal', 14: 'amb' };
+    const p = this.pipes[entry + format] ??= this.dev.createRenderPipeline(this.plan(entry, format));
+    const t = this.tex, res = { 0: { buffer: this.uni }, 1: this.smp, 16: { buffer: this.opt } }, names = { 2: 'src', 3: 'dep', 4: 'guide', 5: 'd', 6: 'd2', 7: 'half', 8: 'far', 9: 'near', 10: 'pal', 14: 'amb', 27: 'base' };
     const g = this.dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: binds.map(b => ({ binding: b, resource: res[b] || t[swap[b] || names[b]].createView() })) });
     const q = enc.beginRenderPass({ colorAttachments: [].concat(target).map(view => ({ view: view.createView?.() ?? view, loadOp: 'clear', storeOp: 'store' })) });
     q.setPipeline(p); q.setBindGroup(0, g); q.draw(3); q.end();
@@ -104,13 +107,14 @@ DM.Renderer = class {
     const [near, far] = DM.limits(s), scan = DM.scan(s, phase), lamp = DM.lamp(s, phase), style = DM.style(s), at = style === 'move' ? DM.moved(s, phase) : null;
     const focus = at !== null && blur ? at : s.focus / 100, z = at === null ? 0 : 1 / (1 / s.sceneDepth + at * (1 - 1 / s.sceneDepth)), fogStart = at !== null && s.mode === 'fog' ? Math.min(.97, (z - 1) / (s.sceneDepth - 1)) : s.fogStart / 100;
     dev.queue.writeBuffer(this.uni, 0, new Float32Array([W, H, this.w, this.h, this.scale, this.bias, near, far, 1 / s.gamma, +s.invert, +s.isolate, s.target / 100,
-      s.range / 100, s.soft / 100, s.edge / 100, { depth: 0, blur: 1, fog: 2, light: 3 }[s.mode], DM.palettes[s.palette], -1, 0, focus,
+      s.range / 100, s.soft / 100, s.edge / 100, { depth: 0, blur: 1, fog: 2, light: 3, flare: 4, halo: 5 }[s.mode], DM.palettes[s.palette], -1, 0, focus,
       s.focusRange / 100, s.amount / 100 * .09 * H, .045 * H, this.fast ? 110 : 260, s.fog / 100 * 6, fogStart, s.sceneDepth, smooth, ...fog, 0,
       style && style !== 'move' && style !== 'relight' ? s.waveForce / 100 : 0, s.waveCount, DM.turn(s, phase) * (s.waveDir === 'near' ? -1 : 1), 1 + (s.waveSharp / 100) ** 2 * 40, { light: 0, flow: 1, scan: 2 }[style] ?? 0, +s.waveOver, scan.dir, +s.scanLines,
       scan.head, scan.trail, scan.w, 0, 0, 0, scan.from, scan.len,
       ...[1, 3, 5].map(i => lin(parseInt(s.lightColor.slice(i, i + 2), 16) / 255)), lamp[0], .02 + (s.lightWidth / 100) ** 1.5 * .8, s.lightGain / 100 * lamp[1], s.ambient / 100, s.shape / 100, s.lightTint / 100, 0, 0, 0, 0, 0, 0, 0,
       this.plane[0], this.plane[1], this.plane[2] + s.groundLevel / 100, s.fog / 100, s.chillHeight / 100, .05 + s.chillSize / 100 * .7, sec * (s.flow / 100) ** 1.5 * 1.6, loop * (s.flow / 100) ** 1.5 * 1.6,
       ...({ left: [-1, 0], right: [1, 0], near: [0, -1], far: [0, 1] }[s.flowDir] || [0, -1]), at === null || s.mode !== 'fog' ? 2 : at, this.fast ? 22 : 40, s.takeLight / 100, 0, 0, 0, 0, 0, 0, 0]));
+    if (DM.inLens(s)) return this.optics(s, phase);
     this.make('guide', this.w, this.h, 'rgba8unorm'); this.make('d', W, H, 'r32float');
     const e = dev.createCommandEncoder(), T = this.tex;
     this.pass(e, 'guide', T.guide, 'rgba8unorm', [0, 1, 2], { 2: 'base' });
@@ -133,7 +137,7 @@ DM.Renderer = class {
     const { W, H, dev } = this, i420 = kind === 'i420', y = i420 ? Math.ceil(W / 4) * 4 : Math.ceil(W / 2) * 4, c = Math.ceil(W / 8) * 4;
     const size = i420 ? y * H + c * H : y * H;
     const st = dev.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC }), rd = dev.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
-    const src = this.tex[i420 ? 'out' : 'grey'].createView(), e = dev.createCommandEncoder(), q = e.beginComputePass();
+    const src = this.tex[i420 ? 'out' : 'grey'].createView(), e = dev.createCommandEncoder(), q = e.beginComputePass(); dev.queue.writeBuffer(this.uni, 0, new Float32Array([W, H])); // not set yet when every layer is hidden
     for (const [entry, gx, gy] of i420 ? [['luma', y / 4, H], ['chroma', c / 4, H / 2]] : [['be16', y / 4, H]]) {
       const p = this.pipes[entry] ??= dev.createComputePipeline({ layout: 'auto', compute: { module: this.mod, entryPoint: entry } });
       q.setPipeline(p);
@@ -145,7 +149,7 @@ DM.Renderer = class {
     const data = new Uint8Array(rd.getMappedRange().slice(0)); rd.destroy(); st.destroy();
     return i420 ? { data, layout: [{ offset: 0, stride: y }, { offset: y * H, stride: c }, { offset: y * H + c * H / 2, stride: c }] } : { data, stride: y };
   }
-  destroy() { for (const k in this.tex) this.tex[k].destroy(); this.uni.destroy(); this.mixUni?.destroy(); }
+  destroy() { for (const k in this.tex) this.tex[k].destroy(); for (const b of [this.uni, this.mixUni, this.opt, this.gho]) b?.destroy(); }
 };
 
 DM.wgsl = `
