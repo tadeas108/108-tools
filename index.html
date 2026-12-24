@@ -5,7 +5,7 @@
 <title>108 tools</title>
 <meta name="claude:search" content="A tool that turns a video or photo into a depth map in the browser. Open an MP4, MOV or JPEG, calculate depth, adjust near and far limits, isolate a depth, blur the background or add fog, then export video, PNG or JPEG. Dark neutral grey editor with a large preview and one settings panel.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="app/fonts.css?v=28">
+<link rel="stylesheet" href="app/fonts.css?v=29">
 <style>
 /* The interface follows the depth map: the nearest thing (the main button) is white, the farthest is black. */
 :root{color-scheme:dark;--far:#0c0c0c;--wall:#1b1b1b;--desk:#2a2a2a;--edge:#3d3d3d;--mid:#a8a8a8;--ink:#ececec;--near:#fff}
@@ -43,7 +43,7 @@ input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:#fff}input[typ
 #pal{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}#pal button{min-height:30px;padding:0}#pal button[aria-pressed=true]{outline:2px solid #fff;outline-offset:2px}
 /* Side panels as in Adobe apps: a header with double arrows folds them, the edge towards the picture resizes them. */
 :root{--ld:244px;--rd:336px}[data-left]{--left:min(var(--lw,var(--ld)),36vw)}[data-right]{--right:min(var(--rw,var(--rd)),46vw)}
-.fold{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:36px;padding:0 6px 0 14px;border-radius:0;font-weight:600;background:var(--edge)}.fold:hover:not(:disabled){background:#505050}.fold svg{width:28px;height:28px;padding:5px;border-radius:4px;background:var(--near);color:#000;fill:none;stroke:currentColor;stroke-width:2.4}#fold-r{flex-direction:row-reverse;padding:0 14px 0 6px}#fold-r svg{transform:rotate(180deg)}#preset-body{display:grid;gap:8px;padding:12px}
+.fold{display:flex;align-items:center;justify-content:space-between;width:100%;min-height:36px;padding:0 6px 0 14px;border-radius:0;font-weight:600;background:var(--edge)}.fold:hover:not(:disabled){background:#505050}.fold svg{width:28px;height:28px;padding:4px;color:var(--near);fill:none;stroke:currentColor;stroke-width:2.4}#fold-r{flex-direction:row-reverse;padding:0 14px 0 6px}#fold-r svg{transform:rotate(180deg)}#preset-body{display:grid;gap:8px;padding:12px}
 [data-left=closed]{--left:44px}[data-right=closed]{--right:44px}[data-left=closed] #preset-body,[data-right=closed] #panel,[data-right=closed] #act{display:none}[data-left=closed] #g-presets{height:100%}
 [data-left=closed] #fold,[data-right=closed] #fold-r{flex-direction:column;justify-content:flex-start;gap:12px;height:100%;padding:6px 0}[data-left=closed] #fold span,[data-right=closed] #fold-r span{writing-mode:vertical-rl;order:1}[data-left=closed] #fold svg{transform:rotate(180deg)}[data-right=closed] #fold-r svg{transform:none}[data-right=closed] aside{grid-template-rows:1fr}
 .grip{position:absolute;z-index:3;top:0;bottom:0;width:12px;cursor:col-resize;touch-action:none}#grip-l{left:-6px}#grip-r{right:-6px}.grip::before{content:"";position:absolute;inset:0 5px;background:var(--edge)}.grip::after{content:"";position:absolute;left:2px;top:50%;width:8px;height:56px;margin-top:-28px;border-radius:4px;background:var(--mid)}.grip:hover::before,.grip:hover::after,.grip:focus-visible::before,.grip:focus-visible::after,.grip.on::before,.grip.on::after{background:var(--near)}[data-view=start] .grip{display:none}
@@ -130,6 +130,6 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
 <h3>Relight</h3><p>A curtain of light moves through the scene. How much a point receives depends on its depth and on how its surface faces the light, both taken from the depth map. Things nearer than the light become silhouettes. Objects do not cast shadows on each other.</p>
 <h3>Limits</h3><p>It is an estimate. Glass and reflections are the hardest cases, and very thin objects can lose detail.</p>
 <button type="button" onclick="this.closest('dialog').close()">Close</button></dialog>
-<script src="app/core.js?v=28"></script><script src="app/palettes.js?v=28"></script><script src="app/depth.js?v=28"></script><script src="app/render.js?v=28"></script><script src="app/media.js?v=28"></script><script src="app/intro.js?v=28"></script><script src="app/presets.js?v=28"></script><script src="app/ui.js?v=28"></script>
+<script src="app/core.js?v=29"></script><script src="app/palettes.js?v=29"></script><script src="app/depth.js?v=29"></script><script src="app/render.js?v=29"></script><script src="app/media.js?v=29"></script><script src="app/intro.js?v=29"></script><script src="app/presets.js?v=29"></script><script src="app/ui.js?v=29"></script>
 </body>
 </html>
