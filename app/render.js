@@ -49,7 +49,7 @@ DM.Renderer = class {
   constructor(dev, canvas) {
     this.dev = dev; this.canvas = canvas; this.tex = {}; this.pipes = {};
     if (canvas) { this.ctx = canvas.getContext('webgpu'); this.format = navigator.gpu.getPreferredCanvasFormat(); this.ctx.configure({ device: dev, format: this.format, alphaMode: 'opaque' }); }
-    this.uni = dev.createBuffer({ size: 256, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
+    this.uni = dev.createBuffer({ size: 352, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST });
     this.smp = dev.createSampler({ magFilter: 'linear', minFilter: 'linear' });
     this.mod = dev.createShaderModule({ code: DM.wgsl });
     const lut = new Uint8Array(256 * 5 * 4).fill(255);
@@ -73,16 +73,17 @@ DM.Renderer = class {
     this.w = d.w; this.h = d.h;
     this.dev.queue.writeTexture({ texture: this.make('dep', d.w, d.h, 'r16uint') }, d.data, { bytesPerRow: d.w * 2 }, [d.w, d.h]);
     const r = Math.max(max - min, 1e-9); this.scale = (d.hi - d.lo) / 65535 / r; this.bias = (d.lo - min) / r;
+    const g = d.plane; this.plane = g ? [g[0] / r, g[1] / r, (g[2] - min) / r] : [0, 1, 0];
   }
   pass(enc, entry, target, format, binds) {
     const p = this.pipes[entry + format] ??= this.dev.createRenderPipeline({ layout: 'auto', vertex: { module: this.mod, entryPoint: 'vs' }, fragment: { module: this.mod, entryPoint: entry, targets: [].concat(format).map(format => ({ format })) } });
-    const t = this.tex, res = { 0: { buffer: this.uni }, 1: this.smp }, names = { 2: 'src', 3: 'dep', 4: 'guide', 5: 'd', 6: 'd2', 7: 'half', 8: 'far', 9: 'near', 10: 'pal' };
+    const t = this.tex, res = { 0: { buffer: this.uni }, 1: this.smp }, names = { 2: 'src', 3: 'dep', 4: 'guide', 5: 'd', 6: 'd2', 7: 'half', 8: 'far', 9: 'near', 10: 'pal', 14: 'amb' };
     const g = this.dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: binds.map(b => ({ binding: b, resource: res[b] || t[names[b]].createView() })) });
     const q = enc.beginRenderPass({ colorAttachments: [].concat(target).map(view => ({ view: view.createView?.() ?? view, loadOp: 'clear', storeOp: 'store' })) });
     q.setPipeline(p); q.setBindGroup(0, g); q.draw(3); q.end();
   }
   /** s = settings; target: 'canvas' | 'out' (rgba16float) | 'grey' (r32float) */
-  render(s, target = 'canvas', split = -1, phase = 0) {
+  render(s, target = 'canvas', split = -1, phase = 0, sec = 0, loop = 0) {
     const { W, H, dev } = this, blur = s.mode === 'blur', lin = c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
     const smooth = s.smooth / 100 * .02 * H, fog = [1, 3, 5].map(i => lin(parseInt(s.fogColor.slice(i, i + 2), 16) / 255));
     const [near, far] = DM.limits(s), scan = DM.scan(s, phase), lamp = DM.lamp(s, phase), style = DM.style(s), at = style === 'move' ? DM.moved(s, phase) : null;
@@ -92,10 +93,13 @@ DM.Renderer = class {
       s.focusRange / 100, s.amount / 100 * .09 * H, .045 * H, target === 'canvas' && !s.final ? 110 : 260, s.fog / 100 * 6, fogStart, s.sceneDepth, smooth, ...fog, 0,
       style && style !== 'move' && style !== 'relight' ? s.waveForce / 100 : 0, s.waveCount, DM.turn(s, phase) * (s.waveDir === 'near' ? -1 : 1), 1 + (s.waveSharp / 100) ** 2 * 40, { light: 0, flow: 1, scan: 2 }[style] ?? 0, +s.waveOver, scan.dir, +s.scanLines,
       scan.head, scan.trail, scan.w, 0, 0, 0, scan.from, scan.len,
-      ...[1, 3, 5].map(i => lin(parseInt(s.lightColor.slice(i, i + 2), 16) / 255)), lamp[0], .02 + (s.lightWidth / 100) ** 1.5 * .8, s.lightGain / 100 * lamp[1], s.ambient / 100, s.shape / 100, s.lightTint / 100, 0, 0, 0, 0, 0, 0, 0]));
+      ...[1, 3, 5].map(i => lin(parseInt(s.lightColor.slice(i, i + 2), 16) / 255)), lamp[0], .02 + (s.lightWidth / 100) ** 1.5 * .8, s.lightGain / 100 * lamp[1], s.ambient / 100, s.shape / 100, s.lightTint / 100, 0, 0, 0, 0, 0, 0, 0,
+      this.plane[0], this.plane[1], this.plane[2] + s.groundLevel / 100, s.fog / 100, s.chillHeight / 100, .05 + s.chillSize / 100 * .7, sec * (s.flow / 100) ** 1.5 * 1.6, loop * (s.flow / 100) ** 1.5 * 1.6,
+      ...({ left: [-1, 0], right: [1, 0], near: [0, -1], far: [0, 1] }[s.flowDir] || [0, -1]), at === null || s.mode !== 'fog' ? 2 : at, target === 'canvas' && !s.final ? 22 : 40, s.takeLight / 100, 0, 0, 0, 0, 0, 0, 0]));
     this.make('guide', this.w, this.h, 'rgba8unorm'); this.make('d', W, H, 'r32float');
     const e = dev.createCommandEncoder(), T = this.tex;
     this.pass(e, 'guide', T.guide, 'rgba8unorm', [0, 1, 2]);
+    if (DM.chiller(s)) { const k = 16 / Math.min(W, H); this.make('amb', Math.round(W * k), Math.round(H * k), 'rgba16float'); this.pass(e, 'ambient', T.amb, 'rgba16float', [0, 1, 2]); }
     this.pass(e, 'refine', T.d, 'r32float', [0, 2, 3, 4]);
     if (smooth > .3) { this.make('d2', W, H, 'r32float'); this.pass(e, 'smoothX', T.d2, 'r32float', [0, 5]); this.pass(e, 'smoothY', T.d, 'r32float', [0, 6]); }
     if (blur) {
@@ -106,7 +110,7 @@ DM.Renderer = class {
     }
     const out = target === 'canvas' ? this.ctx.getCurrentTexture() : this.make(target, W, H, target === 'grey' ? 'r32float' : 'rgba16float');
     if (target === 'grey') this.pass(e, 'grey', out, 'r32float', [0, 5]);
-    else this.pass(e, blur ? 'finalBlur' : s.mode === 'light' ? 'finalLight' : 'finalPic', out, target === 'canvas' ? this.format : 'rgba16float', blur ? [0, 1, 2, 5, 8, 9] : s.mode === 'light' ? [0, 2, 3, 4, 5] : [0, 2, 5, 10]);
+    else this.pass(e, blur ? 'finalBlur' : s.mode === 'light' ? 'finalLight' : DM.chiller(s) ? 'finalChill' : 'finalPic', out, target === 'canvas' ? this.format : 'rgba16float', blur ? [0, 1, 2, 5, 8, 9] : s.mode === 'light' ? [0, 2, 3, 4, 5] : DM.chiller(s) ? [0, 2, 5, 14] : [0, 2, 5, 10]);
     dev.queue.submit([e.finish()]);
   }
   /** Pack the last render into bytes: 'i420' (BT.709, video range) or 'be16' (big-endian grey). */
@@ -134,7 +138,8 @@ struct P { size:vec2f, low:vec2f, scale:f32, bias:f32, near:f32, far:f32, gamma:
   pal:f32, split:f32, dither:f32, focus:f32, range:f32, k:f32, cap:f32, taps:f32, fog:f32, fogStart:f32, ratio:f32, smo:f32, fogColor:vec3f, pad:f32,
   wave:f32, waves:f32, phase:f32, sharp:f32, flow:f32, over:f32, dir:f32, lines:f32,
   head:f32, trail:f32, width:f32, pad1:f32, pad4:f32, pad5:f32, start:f32, len:f32,
-  lampColor:vec3f, lampAt:f32, lampWidth:f32, lampPower:f32, ambient:f32, shape:f32, tint:f32, pad3:vec3f };
+  lampColor:vec3f, lampAt:f32, lampWidth:f32, lampPower:f32, ambient:f32, shape:f32, tint:f32, pad3:vec3f,
+  plane:vec3f, chill:f32, layer:f32, puff:f32, drift:f32, driftLoop:f32, wind:vec2f, cover:f32, steps:f32, take:f32, pad6:vec3f };
 @group(0) @binding(0) var<uniform> p:P;
 @group(0) @binding(1) var smp:sampler;
 @group(0) @binding(2) var src:texture_2d<f32>;
@@ -146,6 +151,7 @@ struct P { size:vec2f, low:vec2f, scale:f32, bias:f32, near:f32, far:f32, gamma:
 @group(0) @binding(8) var farT:texture_2d<f32>;
 @group(0) @binding(9) var nearT:texture_2d<f32>;
 @group(0) @binding(10) var palT:texture_2d<f32>;
+@group(0) @binding(14) var ambT:texture_2d<f32>;
 @group(0) @binding(11) var inT:texture_2d<f32>;
 @group(0) @binding(12) var<storage,read_write> bytes:array<u32>;
 
@@ -159,6 +165,12 @@ fn noise(q:vec2f)->f32 { return fract(52.9829189*fract(dot(q,vec2f(.06711056,.00
   let n=vec2i(clamp(ceil(p.size/p.low*.5),vec2f(1.),vec2f(8.))); var c=vec3f(0.);
   for(var y=0;y<n.y;y++){for(var x=0;x<n.x;x++){ c+=textureSampleLevel(src,smp,(q.xy-.5+(vec2f(f32(x),f32(y))+.5)/vec2f(n))/p.low,0.).rgb; }}
   return vec4f(c/f32(n.x*n.y),1.);
+}
+// Very small, linear-light copy: how much light there is in each part of the scene.
+@fragment fn ambient(@builtin(position) q:vec4f)->@location(0) vec4f {
+  let gs=round(p.size*16./min(p.size.x,p.size.y)); var c=vec3f(0.);
+  for(var y=0;y<14;y++){for(var x=0;x<14;x++){ c+=toLin(textureSampleLevel(src,smp,(q.xy-.5+(vec2f(f32(x),f32(y))+.5)/14.)/gs,0.).rgb); }}
+  return vec4f(c/196.,1.);
 }
 // Joint bilateral upsampling (Kopf et al. 2007): depth samples count more when their colour matches this pixel.
 @fragment fn refine(@builtin(position) q:vec4f)->@location(0) f32 {
@@ -300,6 +312,50 @@ fn point(q:vec2f,d:f32)->vec3f { return vec3f((q.x-p.size.x*.5)/p.size.y,(p.size
   let tint=mix(vec3f(1.),p.lampColor/max(p.lampColor.r,max(p.lampColor.g,max(p.lampColor.b,.001))),p.tint);
   var c=toLin(o)*tint*gain; c/=max(1.,max(c.r,max(c.g,c.b)));      // keep the hue if something still reaches white
   return finish(toSrgb(c),o,q.xy);
+}
+
+// Fog chiller: cold fog that lies on the ground. Height above the ground follows from depth and the ground plane: h = 1 - z q,
+// with q the inverse depth of the ground behind the pixel and the camera at height 1. Fog is summed along the ray inside the layer
+// (Beer-Lambert), so it closes around feet and furniture and leaves everything higher clear.
+fn hash(v:vec3f)->f32 { var a=fract(v*.1031); a+=dot(a,a.zyx+31.32); return fract((a.x+a.y)*a.z); }
+fn cloud(v:vec3f)->f32 { let i=floor(v); let f=fract(v); let u=f*f*(3.-2.*f); let e=vec2f(0.,1.);
+  return mix(mix(mix(hash(i),hash(i+e.yxx),u.x),mix(hash(i+e.xyx),hash(i+e.yyx),u.x),u.y),mix(mix(hash(i+e.xxy),hash(i+e.yxy),u.x),mix(hash(i+e.xyy),hash(i+e.yyy),u.x),u.y),u.z); }
+fn puffs(g:vec2f,h:f32,d:f32,o:f32)->f32 {
+  // Torn wisps: two rounds of warping, stretched along the flow.
+  let s=(g-p.wind*d)/p.puff; let l=dot(s,p.wind); let a=vec3f(s-p.wind*l*.12,h/p.puff*1.3+d*.55+o);
+  let w=vec3f(cloud(a*.8+7.),cloud(a*.8+31.),cloud(a*.8+59.))-.5; let b=a+w*1.15; let w2=cloud(b*1.9+13.)-.5; let c=b+w2*.45;
+  return cloud(c)*.46+cloud(c*2.3+vec3f(p.wind*-d*.4,3.))*.27+cloud(c*5.1)*.17+cloud(c*10.7)*.1;
+}
+@fragment fn finalChill(@builtin(position) q:vec4f)->@location(0) vec4f {
+  let i=vec2i(q.xy); let d=clamp(textureLoad(dT,i,0).r,0.,1.); let o=textureLoad(src,i,0).rgb; let sc=scan(d); let uv=q.xy/p.size; let far=1./p.ratio;
+  let K=.9; let asp=p.size.x/p.size.y; let ray=vec3f((uv.x-.5)*asp*K,(uv.y-.5)*K,1.); let k=1.-far;
+  let qg=far+k*(p.plane.x*uv.x+p.plane.y*uv.y+p.plane.z);                 // inverse depth of the ground behind this pixel
+  let N=vec3f(p.plane.x*k/(asp*K),p.plane.y*k/K,far+k*(p.plane.x*.5+p.plane.y*.5+p.plane.z)); let hc=1./max(length(N),1e-4); let up=N*hc;
+  let e1=normalize(cross(vec3f(0.,0.,1.),up)*-1.+vec3f(1e-5,0.,0.)); let e2=cross(up,e1)*sign(cross(up,e1).z+1e-5);
+  // Fog has no light of its own: take it from the picture around this spot.
+  let gs=vec2f(textureDimensions(ambT)); let gp=uv*gs-.5; let gi=vec2i(floor(gp)); let gf=gp-floor(gp); var glow=vec3f(0.);
+  let wx=vec4f((1.-gf.x)*(1.-gf.x)*(1.-gf.x),4.-6.*gf.x*gf.x+3.*gf.x*gf.x*gf.x,1.+3.*gf.x+3.*gf.x*gf.x-3.*gf.x*gf.x*gf.x,gf.x*gf.x*gf.x)/6.;
+  let wy=vec4f((1.-gf.y)*(1.-gf.y)*(1.-gf.y),4.-6.*gf.y*gf.y+3.*gf.y*gf.y*gf.y,1.+3.*gf.y+3.*gf.y*gf.y-3.*gf.y*gf.y*gf.y,gf.y*gf.y*gf.y)/6.;
+  for(var y=0;y<4;y++){for(var x=0;x<4;x++){ glow+=textureLoad(ambT,clamp(gi+vec2i(x-1,y-1),vec2i(0),vec2i(gs)-1),0).rgb*wx[x]*wy[y]; }}
+  let lum=dot(glow,vec3f(.2126,.7152,.0722)); glow=mix(vec3f(1.),min(vec3f(1.15),(mix(vec3f(lum),glow,.55)*1.9+.09)),p.take);
+  let z=1./(far+k*d); let top=p.layer*1.7; var T=1.; var c=vec3f(0.);
+  if(qg>1e-3){
+    let s0=max(0.,(1.-top)/qg); let s1=min(z,1./qg); let n=i32(p.steps);
+    if(s1>s0){
+      let ds=(s1-s0)/f32(n); let len=ds*length(ray)/hc; let jit=.25+.5*noise(q.xy); let w=select(0.,p.drift/max(p.driftLoop,1e-4),p.driftLoop>0.);
+      for(var j=0;j<n;j++){
+        let s=s0+(f32(j)+jit)*ds; let P=ray*s/hc; let g=vec2f(dot(P,e1),dot(P,e2)); let h=1.-qg*s;
+        var v=puffs(g,h,p.drift,0.);
+        if(w>0.){ let v2=puffs(g,h,p.drift-p.driftLoop,0.); v=.5+(v*(1.-w)+v2*w-.5)/sqrt(w*w+(1.-w)*(1.-w)); }   // cross-fade: photo loops join
+        v=mix(clamp(v,0.,1.),.5,clamp(s*K/p.size.y/hc/p.puff*5.-.4,0.,1.));                                     // calm where puffs get smaller than pixels
+        let t=p.layer*(.1+1.6*smoothstep(.34,.68,v)); let here=(1./s-far)/k;
+        let front=smoothstep(-.08,.08,p.cover*1.16-.08-here+(v-.5)*.22);
+        let r=(1.-smoothstep(t*.1,t,h))*(.06+2.6*smoothstep(.36,.7,v))*front*p.chill*3.2/p.layer; let a=1.-exp(-r*len);
+        c+=T*a*p.fogColor*glow*(.5+.75*clamp(h/max(t,.001),0.,1.)+.25*smoothstep(.4,.7,v)); T*=1.-a; if(T<.01){break;}
+      }
+    }
+  }
+  return finish(lit(toSrgb(toLin(o)*T+c),d,vec3f(1.),sc),o,q.xy);
 }
 
 fn px(x:i32,y:i32)->vec3f { return textureLoad(inT,clamp(vec2i(x,y),vec2i(0),vec2i(p.size)-1),0).rgb; }

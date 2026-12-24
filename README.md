@@ -20,7 +20,7 @@ On a Windows laptop with two graphics cards Chrome normally uses the slower one.
 - **Animate, in every mode:** sweep from one depth to another. Pull focus, roll fog in, or run a light scan through the scene. A speed ramp (Montage, Hero, Bullet, Jump cut, Flash in, Flash out or your own, 0.1x to 10x) decides where it rushes and where it lingers. Photos export as looping video
 - **Presets:** one list of ready-made looks and your own, each marked with its effect, which you can export to a file and import elsewhere
 - **Blur:** lens blur with a focus point you click
-- **Fog:** fog that thickens with distance
+- **Fog:** fog that thickens with distance, or a fog chiller: cold fog that lies on the ground and flows around things
 
 ## How it works
 

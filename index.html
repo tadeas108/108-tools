@@ -5,7 +5,7 @@
 <title>108 tools</title>
 <meta name="claude:search" content="A tool that turns a video or photo into a depth map in the browser. Open an MP4, MOV or JPEG, calculate depth, adjust near and far limits, isolate a depth, blur the background or add fog, then export video, PNG or JPEG. Dark neutral grey editor with a large preview and one settings panel.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="app/fonts.css?v=25">
+<link rel="stylesheet" href="app/fonts.css?v=27">
 <style>
 /* The interface follows the depth map: the nearest thing (the main button) is white, the farthest is black. */
 :root{color-scheme:dark;--far:#0c0c0c;--wall:#1b1b1b;--desk:#2a2a2a;--edge:#3d3d3d;--mid:#a8a8a8;--ink:#ececec;--near:#fff}
@@ -34,7 +34,7 @@ input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:var(
 #scrub::-webkit-slider-thumb{width:6px;height:24px;margin-top:-7px;border-radius:2px}
 aside{background:var(--wall);display:grid;grid-template-rows:auto minmax(0,1fr) auto}
 #panel{overflow:auto;padding:14px 16px;display:grid;gap:16px;align-content:start;scrollbar-color:var(--edge) transparent}
-.modes{display:grid;grid-template-columns:1.35fr .8fr .8fr 1fr;gap:4px}.modes button{padding:0 2px}
+.modes{display:grid;grid-template-columns:1.35fr .8fr .8fr 1fr;gap:4px}.modes button{padding:0 2px}.kinds{display:grid;grid-template-columns:1fr 1fr;gap:4px}
 section{display:grid;gap:8px}section>h2{font-size:15px;font-weight:600}.head{display:flex;gap:6px;align-items:center}.head h2{flex:1;font-size:15px;font-weight:600}.head button{min-height:30px;padding:0 10px;font-size:14px}
 .ctl{display:grid;grid-template-columns:1fr auto;column-gap:10px}.ctl input{grid-column:1/-1}.ctl output{font-variant-numeric:tabular-nums;color:var(--mid)}
 .row{display:grid;grid-template-columns:1fr auto;align-items:center;gap:10px;min-height:36px}.row select{max-width:190px}
@@ -54,6 +54,7 @@ input[type=checkbox]{width:20px;height:20px;margin:0;accent-color:#fff}input[typ
 #hist{width:100%;height:56px;background:var(--far);border-radius:4px}
 #hint{color:var(--mid);min-height:auto}#hint:empty{display:none}
 #act{padding:14px 16px;display:grid;gap:10px;background:var(--desk)}#act select{background:var(--wall)}
+#xport{display:grid;gap:10px}#fold-x{width:auto;margin:0 -16px}#fold-x svg{transform:rotate(-90deg)}[data-xport=closed] #xport{display:none}[data-xport=closed] #fold-x svg{transform:rotate(90deg)}
 .go{min-height:48px;background:var(--near);color:#000;font-weight:700;font-size:16px}.go:hover:not(:disabled){background:#ddd}.go.quiet{background:var(--edge);color:var(--ink);font-weight:500}#cancel{background:var(--edge)}
 #status:empty{display:none}#status{font-variant-numeric:tabular-nums}#track{height:4px;background:var(--far);border-radius:2px;display:none}[data-job="1"] #track{display:block}#bar{height:100%;width:0;background:#fff;border-radius:2px}
 #error{padding:10px 12px;border-radius:6px;background:#ffd9d2;color:#4a0f05}#note{color:var(--mid);font-size:14px}#gpu{color:var(--mid);font-size:13px}
@@ -87,7 +88,7 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
     <section id="g-wave"><h2>Animate</h2></section>
     <section id="g-depth"><h2>Colours</h2><div id="pal"></div><div class="head"><h2>Levels</h2><button type="button" id="auto">Auto</button></div><canvas id="hist" role="img" aria-label="How much of the frame is at each depth, far on the left, near on the right"></canvas></section>
     <section id="g-blur"><h2>Lens blur</h2></section>
-    <section id="g-fog"><h2>Fog</h2></section>
+    <section id="g-fog"><h2>Fog</h2><div class="kinds"><button type="button" data-fog="air">Depth fog</button><button type="button" data-fog="ground">Fog chiller</button></div></section>
     <section id="g-light"><h2>Light</h2></section>
     <section id="g-all"><div class="head"><h2>Clean-up</h2><button type="button" id="reset">Reset all</button></div></section>
     <button type="button" id="compare" aria-pressed="false">Compare with original</button>
@@ -98,11 +99,14 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
     <label class="row" id="q-video"><span>Depth quality</span><select id="quality" class="lock"><option value="280">Fast</option><option value="392" selected>Balanced</option><option value="518">Best, slowest</option></select></label>
     <label class="row" id="q-photo" hidden><span>Depth detail</span><select id="detail" class="lock"><option value="518">Standard</option><option value="770" selected>Fine</option><option value="1036">Finest</option></select></label>
     <button type="button" class="go" id="calc">Calculate depth</button>
+    <button type="button" id="fold-x" class="fold" aria-expanded="true" aria-controls="xport" title="Hide export"><span>Export</span><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3 3 8l5 5M13 3 8 8l5 5"/></svg></button>
+    <div id="xport">
     <label class="row"><span>Export as</span><select id="format" class="lock"></select></label>
     <label class="row"><span>Size</span><select id="size" class="lock"></select></label>
     <label class="row" id="q-row"><span>File quality</span><select id="bitrate" class="lock"><option value="small">Smaller file</option><option value="high" selected>High</option><option value="max">Maximum</option></select></label>
     <label class="row" id="audio-row"><span>Keep sound</span><input type="checkbox" id="audio" class="lock" checked></label>
     <button type="button" class="go" id="save">Export</button>
+    </div>
     <div id="track"><div id="bar"></div></div><p id="status" role="status"></p>
     <button type="button" id="cancel" hidden>Stop</button>
     <p id="note" hidden>Slow? If this PC has a second, faster graphics card, set Chrome to “High performance” in Windows Settings, Display, Graphics, then restart Chrome.</p>
@@ -116,9 +120,10 @@ dialog{width:min(720px,calc(100vw - 32px));max-height:86dvh;padding:26px 30px;bo
 <h3>Clean edges</h3><p>Depth is calculated smaller than the picture. It is enlarged with <a href="https://www.microsoft.com/en-us/research/?p=156388">joint bilateral upsampling</a>, which uses the picture’s colours to place the edges.</p>
 <h3>Lens blur</h3><p>For a thin lens, the blur disc grows with the difference in 1 ÷ distance from the focus point, which is what the network measures (<a href="https://arxiv.org/abs/1806.04171">Wadhwa et al. 2018</a>). Blur is mixed in linear light, as in a camera.</p>
 <h3>Fog</h3><p>I = J·t + A·(1 − t), with t = e<sup>−βz</sup>: light from an object fades exponentially with distance and fog light replaces it (<a href="https://people.csail.mit.edu/kaiming/publications/pami10dehaze.pdf">He et al.</a>). Real distances are unknown, so you set how deep the scene is.</p>
+<h3>Fog chiller</h3><p>On flat ground 1 ÷ distance changes evenly across the picture. That finds the ground in the depth map, and the height of every point above it. The fog is a thin layer over the ground, summed along each line of sight.</p>
 <h3>Relight</h3><p>A curtain of light moves through the scene. How much a point receives depends on its depth and on how its surface faces the light, both taken from the depth map. Things nearer than the light become silhouettes. Objects do not cast shadows on each other.</p>
 <h3>Limits</h3><p>It is an estimate. Glass and reflections are the hardest cases, and very thin objects can lose detail.</p>
 <button type="button" onclick="this.closest('dialog').close()">Close</button></dialog>
-<script src="app/core.js?v=25"></script><script src="app/palettes.js?v=25"></script><script src="app/depth.js?v=25"></script><script src="app/render.js?v=25"></script><script src="app/media.js?v=25"></script><script src="app/intro.js?v=25"></script><script src="app/presets.js?v=25"></script><script src="app/ui.js?v=25"></script>
+<script src="app/core.js?v=27"></script><script src="app/palettes.js?v=27"></script><script src="app/depth.js?v=27"></script><script src="app/render.js?v=27"></script><script src="app/media.js?v=27"></script><script src="app/intro.js?v=27"></script><script src="app/presets.js?v=27"></script><script src="app/ui.js?v=27"></script>
 </body>
 </html>

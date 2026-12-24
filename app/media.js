@@ -19,6 +19,20 @@ DM.open = async file => {
   return new Clip(file, { input, track, frames, sink: new M.VideoSampleSink(track), audio: await input.getPrimaryAudioTrack(), cfr: rate.underlyingFrameRate, fps: rate.bestGuessFrameRate, width: await track.getDisplayWidth(), height: await track.getDisplayHeight() });
 };
 
+/**
+ * Ground plane. On a flat floor inverse depth is linear across the picture: d = a x + b y + c. Finds the lowest such plane:
+ * many points on it, almost nothing behind it (nothing can be under the floor). Fixed random sequence, so results repeat.
+ */
+DM.ground = (data, w, h, lo, hi) => {
+  const R = Math.max(hi - lo, 1e-9), P = []; for (let j = 0; j < 46; j++) for (let i = 0; i < 46; i++) { const x = (i + .5) / 46, y = .3 + .7 * (j + .5) / 46; P.push([x, y, (data[Math.min(h - 1, y * h | 0) * w + Math.min(w - 1, x * w | 0)] - lo) / R]); }
+  const low = P.filter(p => p[1] > .5); let seed = 7, best = -1e9, B = [0, .9, 0]; const rnd = () => (seed = seed * 16807 % 2147483647) / 2147483647;
+  const solve = Q => { let m = [0, 0, 0, 0, 0, 0, 0, 0, 0]; for (const [x, y, d] of Q) { m[0] += x * x; m[1] += x * y; m[2] += x; m[3] += y * y; m[4] += y; m[5]++; m[6] += x * d; m[7] += y * d; m[8] += d; } const [a, b, c, d, e, f, u, v, q] = m, D = a * (d * f - e * e) - b * (b * f - e * c) + c * (b * e - d * c); if (Math.abs(D) < 1e-9) return null; return [(u * (d * f - e * e) - b * (v * f - e * q) + c * (v * e - d * q)) / D, (a * (v * f - e * q) - u * (b * f - e * c) + c * (b * q - v * c)) / D, (a * (d * q - v * e) - b * (b * q - v * c) + u * (b * e - d * c)) / D]; };
+  const score = ([a, b, c]) => { if (b < .12 || Math.abs(a) > b * .9) return -1e9; let s = 0; for (const [x, y, d] of P) { const g = a * x + b * y + c; if (g < 0) continue; const e = d - g; s += Math.abs(e) < .025 ? 1 : e < -.04 ? -1.2 : 0; } return s; };
+  for (let k = 0; k < 260; k++) { const q = solve([0, 0, 0].map(() => low[rnd() * low.length | 0])); if (!q) continue; const s = score(q); if (s > best) { best = s; B = q; } }
+  for (let k = 0; k < 3; k++) { const q = solve(P.filter(([x, y, d]) => Math.abs(d - (B[0] * x + B[1] * y + B[2])) < .03)); if (q && score(q) >= best * .9) B = q; }
+  return [B[0] * R, B[1] * R, B[2] * R + lo];
+};
+
 class Clip {
   constructor(file, o) { Object.assign(this, { file, name: file.name.replace(/\.[^.]+$/, ''), cache: new Map(), depths: [] }, o); this.video = !o.image; }
   end(i) { const f = this.frames[i], n = this.frames[i + 1]; return n ? n.t : f.t + (f.d || 1 / (this.fps || 30)); }
@@ -52,14 +66,16 @@ class Clip {
     const u = new Uint16Array(data.length), k = 65535 / Math.max(hi - lo, 1e-9), hist = new Uint32Array(256);
     for (let j = 0; j < u.length; j++) { u[j] = (data[j] - lo) * k + .5; }
     for (let j = 0; j < u.length; j += 5) hist[u[j] >> 8]++;
-    this.depths[i] = { blob: new Blob([u]), w, h, lo, hi, hist };
+    this.depths[i] = { blob: new Blob([u]), w, h, lo, hi, hist, plane: DM.ground(data, w, h, lo, hi) };
   }
   async depth(i) {
     const m = this.depths[i]; if (!m) return null;
     let d = this.cache.get(i);
     if (!d || d.m !== m) { d = { m, w: m.w, h: m.h, lo: m.lo, hi: m.hi, hist: m.hist, data: new Uint16Array(await m.blob.arrayBuffer()) }; this.cache.set(i, d); if (this.cache.size > 24) this.cache.delete(this.cache.keys().next().value); }
-    return d;
+    d.plane = this.plane(i); return d;
   }
+  /** Ground averaged over neighbouring frames, so the fog does not shake. */
+  plane(i) { const s = [0, 0, 0]; let n = 0; for (let k = -8; k <= 8; k++) { const p = this.depths[i + k]?.plane; if (p) { const w = Math.exp(-k * k / 24); n += w; for (let j = 0; j < 3; j++) s[j] += p[j] * w; } } return n ? s.map(v => v / n) : null; }
   range(a = 0, b = this.frames.length - 1) { let lo = Infinity, hi = -Infinity; for (let i = a; i <= b; i++) { const d = this.depths[i]; if (d) { lo = Math.min(lo, d.lo); hi = Math.max(hi, d.hi); } } return [lo, hi]; }
   close() { this.image?.close(); this.input?.dispose(); this.cache.clear(); this.depths = []; }
 }
@@ -76,6 +92,8 @@ DM.analyse = async (clip, a, b, base, signal, progress) => {
 const store = { keep: (...x) => store.clip.keep(...x) };
 DM.analyseInto = (clip, ...rest) => { store.clip = clip; clip.depths = []; clip.cache.clear(); return DM.analyse(clip, ...rest); };
 
+DM.chiller = s => s.mode === 'fog' && s.fogKind === 'ground';
+DM.moving = s => s.wave || DM.chiller(s) && s.flow > 0;
 DM.isGrey = s => s.mode === 'depth' && s.palette === 'grey' && !(s.wave && s.waveOver);
 
 /** Photo -> animation. Whole number of passes, so the clip loops without a jump. The timeline uses the same numbers. */
@@ -94,27 +112,27 @@ DM.export = async (o, signal, progress) => {
   const save = await DM.openSave(file, type); if (!save) return null;
   const dev = DM.engine.device, still = ext === 'png' || ext === 'jpg', view = still || format === 'zip' ? DM.canvas(W, H) : null;
   const r = new DM.Renderer(dev, view), c = DM.canvas(W, H), set = { ...s, final: true };
-  const picture = async (i, phase) => {
+  const picture = async (i, phase, sec = 0) => {
     r.depth(await clip.depth(i), ...o.range);
     if (grey && (format === 'png16' || format === 'zip')) { r.render(set, 'grey', -1, phase); const q = await r.bytes('be16'); return DM.png16(q.data, W, H, q.stride); }
-    r.render(set, 'canvas', -1, phase); return view.convertToBlob({ type: ext === 'jpg' ? 'image/jpeg' : 'image/png', quality: .95 });
+    r.render(set, 'canvas', -1, phase, sec, moving ? o.length : 0); return view.convertToBlob({ type: ext === 'jpg' ? 'image/jpeg' : 'image/png', quality: .95 });
   };
   let output, zip, size = 0;
   try {
     if (still) {
-      await clip.still(a, c); r.frame(c); const blob = await picture(a, o.phase); size = blob.size;
+      await clip.still(a, c); r.frame(c); const blob = await picture(a, o.phase, o.sec); size = blob.size;
       if (save.stream) { await save.stream.write(blob); await save.stream.close(); } else await DM.download(file, blob);
       return { name: save.name, size };
     }
     const parts = [], count = moving ? Math.round(o.length * 30) : b - a + 1, t0 = clip.frames[a].t; let done = 0;
-    const phaseAt = i => DM.phase(s, clip.frames[i].t - t0, clip.frames[b].t - t0 || 1), frames = moving ? loop(o) : clip.samples(a, b);
+    const secAt = i => clip.frames[i].t - t0, phaseAt = i => DM.phase(s, clip.frames[i].t - t0, clip.frames[b].t - t0 || 1), frames = moving ? loop(o) : clip.samples(a, b);
     if (moving) { await clip.still(0, c); r.frame(c); }
     if (format === 'zip') {
       zip = new DM.Zip(async x => { size += x.length; if (save.stream) await save.stream.write(x); else parts.push(new Blob([x])); });
       const pad = Math.max(5, String(count).length);
       for await (const [i, smp, ph] of frames) {
         signal.throwIfAborted(); if (!moving) r.frame(clip.draw(smp, c));
-        await zip.add(`${clip.name}_${tag}_${String(i - a + 1).padStart(pad, '0')}.png`, await picture(moving ? 0 : i, moving ? ph : phaseAt(i))); progress(++done / count);
+        await zip.add(`${clip.name}_${tag}_${String(i - a + 1).padStart(pad, '0')}.png`, await picture(moving ? 0 : i, moving ? ph : phaseAt(i), moving ? i / 30 : secAt(i))); progress(++done / count);
       }
       await zip.end(); if (save.stream) await save.stream.close(); else await DM.download(file, new Blob(parts, { type }));
       return { name: save.name, size };
@@ -133,7 +151,7 @@ DM.export = async (o, signal, progress) => {
     const cs = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false }, wait = [];
     const flush = async () => { const [i, p] = wait.shift(), q = await p, f = moving ? { t: t0 + i / 30 } : clip.frames[i], end = moving ? t0 + (i + 1) / 30 : clip.end(i); const v = new M.VideoSample(q.data, { format: 'I420', codedWidth: W, codedHeight: H, layout: q.layout, timestamp: f.t - t0, duration: end - f.t, colorSpace: cs }); try { await Promise.race([video.add(v), broken]); } finally { v.close(); } progress(++done / count); };
     for await (const [i, smp, ph] of frames) {
-      signal.throwIfAborted(); if (!moving) r.frame(clip.draw(smp, c)); r.depth(await clip.depth(moving ? 0 : i), ...o.range); r.render(set, 'out', -1, moving ? ph : phaseAt(i)); wait.push([i, r.bytes('i420')]);
+      signal.throwIfAborted(); if (!moving) r.frame(clip.draw(smp, c)); r.depth(await clip.depth(moving ? 0 : i), ...o.range); r.render(set, 'out', -1, moving ? ph : phaseAt(i), moving ? i / 30 : secAt(i), moving ? o.length : 0); wait.push([i, r.bytes('i420')]);
       if (wait.length > 2) await flush();
     }
     while (wait.length) await flush();

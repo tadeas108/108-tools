@@ -4,7 +4,7 @@ DM.presetKeys = {
   all: ['wave', 'timing', 'waveSpeed', 'fromD', 'toD', 'ramp', 'waveForce', 'scanTrail', 'waveSharp', 'waveCount', 'waveDir', 'scanLines', 'edge', 'smooth'],
   depth: ['palette', 'near', 'far', 'gamma', 'invert', 'isolate', 'target', 'range', 'soft', 'waveStyle', 'waveOver'],
   blur: ['amount', 'focusRange', 'fxStyle'],
-  fog: ['fog', 'fogStart', 'sceneDepth', 'fogColor', 'fxStyle'],
+  fog: ['fog', 'fogStart', 'sceneDepth', 'fogColor', 'fxStyle', 'fogKind', 'chillHeight', 'chillSize', 'flow', 'flowDir', 'groundLevel', 'takeLight'],
   light: ['lightAt', 'lightGain', 'lightTint', 'lightWidth', 'ambient', 'shape', 'lightColor'],
 };
 DM.builtIn = {
@@ -25,6 +25,7 @@ DM.presets = api => {
       if (typeof x !== typeof d) x = d;
       else if (typeof x === 'number') x = Number.isFinite(x) ? e ? Math.min(+e.max, Math.max(+e.min, x)) : x : d;
       else if (k.endsWith('Color')) x = /^#[0-9a-f]{6}$/i.test(x) ? x : d;
+      else if (k === 'fogKind') x = x === 'ground' ? x : 'air';
       else if (k === 'palette') x = x in DM.palettes ? x : d;
       else if (k === 'ramp') x = Object.hasOwn(DM.ramps, x) ? x : d;
       else if (e?.tagName === 'SELECT') x = [...e.options].some(q => q.value === x) ? x : d;

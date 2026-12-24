@@ -1,14 +1,14 @@
 'use strict';
 {
   const $ = id => document.getElementById(id), root = document.body, view = $('view');
-  const DEF = { mode: 'depth', palette: 'grey', near: 100, far: 0, gamma: 1, invert: false, isolate: false, target: 70, range: 10, soft: 15, edge: 70, smooth: 0, amount: 45, focus: 75, focusRange: 6, fog: 45, fogStart: 10, sceneDepth: 20, fogColor: '#c9d1d8',
+  const DEF = { mode: 'depth', palette: 'grey', near: 100, far: 0, gamma: 1, invert: false, isolate: false, target: 70, range: 10, soft: 15, edge: 70, smooth: 0, amount: 45, focus: 75, focusRange: 6, fog: 45, fogStart: 10, sceneDepth: 20, fogColor: '#c9d1d8', fogKind: 'air', chillHeight: 16, chillSize: 45, flow: 40, flowDir: 'near', groundLevel: 0, takeLight: 75,
     wave: false, waveStyle: 'scan', waveDir: 'near', waveSpeed: .25, waveForce: 100, waveCount: 3, waveSharp: 70, waveOver: false,
     scanTrail: 60, scanLines: true, lightAt: 50, lightGain: 100, lightTint: 25, lightWidth: 35, ambient: 4, shape: 50, lightColor: '#ffdcae', fxStyle: 'move', ramp: 'none', rampEdit: {}, length: 5, fromD: 100, toD: 0, timing: 'loop' };
   const CTL = {
     depth: [['far', 'Far limit (black)', 0, 99, 1, '%'], ['near', 'Near limit (white)', 1, 100, 1, '%'], ['gamma', 'Gamma', .2, 4, .05, ''], ['invert', 'Invert'], ['isolate', 'Isolate one depth'],
       ['target', 'Target depth', 0, 100, 1, '%', 'isolate'], ['range', 'Tolerance', 0, 50, 1, '%', 'isolate'], ['soft', 'Softness', 0, 50, 1, '%', 'isolate']],
     blur: [['amount', 'Blur amount', 0, 100, 1, '%'], ['focus', 'Focus depth', 0, 100, 1, '%'], ['focusRange', 'In-focus range', 0, 40, 1, '%']],
-    fog: [['fog', 'Fog amount', 0, 100, 1, '%'], ['fogStart', 'Starts at', 0, 90, 1, '%'], ['sceneDepth', 'Scene depth (far ÷ near)', 2, 100, 1, '×'], ['fogColor', 'Fog colour']],
+    fog: [['fog', 'Fog amount', 0, 100, 1, '%'], ['chillHeight', 'Fog height', 2, 60, 1, '%', 'chiller'], ['chillSize', 'Puff size', 0, 100, 1, '%', 'chiller'], ['flow', 'Flow speed', 0, 100, 1, '%', 'chiller'], ['flowDir', 'Flows', { near: 'Towards camera', far: 'Away from camera', left: 'To the left', right: 'To the right' }, 'chiller'], ['takeLight', 'Light from scene', 0, 100, 1, '%', 'chiller'], ['groundLevel', 'Ground level', -40, 40, 1, '%', 'chiller'], ['fogStart', 'Starts at', 0, 90, 1, '%', 'air'], ['sceneDepth', 'Scene depth (far ÷ near)', 2, 100, 1, '×'], ['fogColor', 'Fog colour']],
     wave: [['wave', 'Animate'], ['waveStyle', 'Style', { scan: 'Depth scan', light: 'Light waves', flow: 'Colour flow' }, 'inDepth'], ['fxStyle', 'Style', { move: 'Move focus / fog', scan: 'Light scan', light: 'Light waves' }, 'inFx'],
       ['fromD', 'From depth (100% = back)', 0, 100, 1, '%', 'sweep'], ['toD', 'To depth (0% = front)', 0, 100, 1, '%', 'sweep'], ['waveDir', 'Direction', { near: 'Back to front', away: 'Front to back' }, 'waves'],
       ['timing', 'Timing', { loop: 'Repeat', bounce: 'There and back', once: 'Once over whole clip' }, 'wave'], ['waveSpeed', 'Speed', .05, 2, .05, ' /s', 'speed'],
@@ -43,7 +43,8 @@
     const q = p => { let c = 0; for (let i = 0; i < 400; i++) if ((c += n[i]) >= sum * p) return i / 4; return 100; };
     set.far = Math.floor(q(.01)); set.near = Math.max(set.far + 1, Math.ceil(q(.995))); sync();
   };
-  const shown = n => { const y = DM.style(set), sweep = y === 'scan' || y === 'move' || y === 'relight'; return { still: !set.wave, inDepth: y && set.mode === 'depth', inFx: y && (set.mode === 'blur' || set.mode === 'fog'), sweep, scan: y === 'scan', waves: y === 'light' || y === 'flow', light: y && y !== 'move' && y !== 'relight', speed: y && set.timing !== 'once' }[n] ?? set[n]; };
+  const shown = n => { const y = DM.style(set), sweep = y === 'scan' || y === 'move' || y === 'relight'; return { still: !set.wave, chiller: set.fogKind === 'ground', air: set.fogKind !== 'ground', inDepth: y && set.mode === 'depth', inFx: y && (set.mode === 'blur' || set.mode === 'fog'), sweep, scan: y === 'scan', waves: y === 'light' || y === 'flow', light: y && y !== 'move' && y !== 'relight', speed: y && set.timing !== 'once' }[n] ?? set[n]; };
+  for (const x of document.querySelectorAll('[data-fog]')) x.onclick = () => { set.fogKind = x.dataset.fog; if (DM.moving(set) && clip && !clip.video) moveTo = 'mp4'; sync(); };
   const presets = DM.presets({
     DEF, get: () => set,
     apply: ({ rampPts, ...v }) => {
@@ -60,6 +61,7 @@
     }
     for (const x of document.querySelectorAll('[data-needs]')) x.hidden = !shown(x.dataset.needs);
     for (const x of document.querySelectorAll('[data-mode]')) x.setAttribute('aria-pressed', x.dataset.mode === set.mode);
+    for (const x of document.querySelectorAll('[data-fog]')) x.setAttribute('aria-pressed', x.dataset.fog === (set.fogKind === 'ground' ? 'ground' : 'air'));
     for (const m of ['depth', 'blur', 'fog', 'light']) $('g-' + m).hidden = set.mode !== m;
     for (const x of $('pal').children) x.setAttribute('aria-pressed', x.dataset.p === set.palette);
     try { localStorage.setItem('depthmap2', JSON.stringify(set)); } catch { }
@@ -72,7 +74,7 @@
   function draw() { if (!dirty) { dirty = true; requestAnimationFrame(() => { dirty = false; paint(); }); } }
   function paint() {
     if (!r || !cur || !clip) return;
-    r.depth(cur, ...range); r.render(set, 'canvas', compare ? split : -1, phase); hist(); graph();
+    r.depth(cur, ...range); r.render(set, 'canvas', compare ? split : -1, phase, sec(), clip.video ? 0 : set.length); hist(); graph();
   }
   // Speed ramp editor
   const L = 8, gx = x => L + x * ($('curve').offsetWidth - 2 * L), gy = v => 10 + (1 - v) * ($('curve').offsetHeight - 20); let beat0 = -1;
@@ -105,9 +107,10 @@
     $('beat-del').onclick = () => { const i = beat0; beat0 = -1; put(DM.rampPts(set).filter((_, j) => j !== i)); sync(); };
     $('ramp-reset').onclick = () => { const o = { ...set.rampEdit }; delete o[set.ramp]; set.rampEdit = o; beat0 = -1; sync(); };
   }
+  const sec = () => clip.video ? Math.max(0, clip.frames[at].t - clip.frames[a].t) : photo() ? spot : 0;
   const span = () => clip.video ? clip.end(b) - clip.frames[a].t : set.length;
   // Timeline for an animated photo: `spot` is the position in seconds, 30 frames per second like the export.
-  const photo = () => !!clip && !clip.video && set.wave, total = () => Math.round(set.length * 30);
+  const photo = () => !!clip && !clip.video && DM.moving(set), total = () => Math.round(set.length * 30);
   function seek(t) { const n = total(); spot = t >= set.length ? t % set.length : Math.max(0, t); phase = DM.photoPhase(set, spot * 30, n); time(); }
   function bar() {
     const p = photo(); $('time').hidden = !(clip?.video || p); for (const i of ['in', 'out']) $(i).hidden = p; $('lengths').hidden = !p; if (!clip) return;
@@ -118,10 +121,10 @@
   const setLength = v => { if (!(v > 0)) return; set.length = Math.min(60, Math.max(1, Math.round(v * 10) / 10)); sync(); };
   /** Live waves while paused or on a photo. During playback the phase follows the video, exactly as in the export. */
   function tick() {
-    if (beat || !set.wave) return; let last = performance.now();
+    if (beat || !DM.moving(set)) return; let last = performance.now();
     const step = now => {
-      if (!set.wave) { beat = 0; phase = 0; draw(); return; }
-      if (cur && r && !playing && !job && waiting === null) { const dt = (now - last) / 1000; if (!clip.video) { if (run1) seek(spot + dt); } else phase = set.timing === 'once' ? (phase % 1 + dt / span()) % 1 : phase + dt * set.waveSpeed; r.render(set, 'canvas', compare ? split : -1, phase); graph(); }
+      if (!DM.moving(set)) { beat = 0; phase = 0; draw(); return; }
+      if (cur && r && !playing && !job && waiting === null) { const dt = (now - last) / 1000; if (!clip.video) { if (run1) seek(spot + dt); } else phase = set.timing === 'once' ? (phase % 1 + dt / span()) % 1 : phase + dt * set.waveSpeed; r.render(set, 'canvas', compare ? split : -1, phase, sec(), clip.video ? 0 : set.length); graph(); }
       last = now; beat = requestAnimationFrame(step);
     };
     beat = requestAnimationFrame(step);
@@ -178,7 +181,7 @@
   }
   const covered = () => done && a >= done[0] && b <= done[1];
   function formats(force) {
-    const f = $('format'), k = clip?.video ? 'v' : 'p', g = DM.isGrey(set), mv = !!clip?.video || set.wave, key = k + g + mv; if (!clip || (f.dataset.k === key && !force)) return; f.dataset.k = key;
+    const f = $('format'), k = clip?.video ? 'v' : 'p', g = DM.isGrey(set), mv = !!clip?.video || DM.moving(set), key = k + g + mv; if (!clip || (f.dataset.k === key && !force)) return; f.dataset.k = key;
     const was = f.value, png = g ? ['png16', 'PNG, 16-bit'] : ['png16', 'PNG'], L = mv ? [['mp4', 'MP4 video (H.264)'], ...(DM.hosted ? [] : [['mov', 'MOV video (H.264)']]), ['zip', g ? 'PNG sequence, 16-bit (ZIP)' : 'PNG sequence (ZIP)'], [png[0], (clip.video ? 'This frame: ' : 'Still picture: ') + png[1]]] : [png, ...(g ? [['png8', 'PNG, 8-bit']] : []), ['jpg', 'JPEG']];
     f.innerHTML = L.map(([v, t]) => `<option value="${v}">${t}</option>`).join(''); const w = moveTo || was; moveTo = null; if (L.some(x => x[0] === w)) f.value = w; if (r) state(); $('q-row').hidden = !/mp4|mov/.test(f.value);
   }
@@ -202,7 +205,7 @@
   });
   const save = () => {
     const k = +$('size').value / Math.min(clip.width, clip.height) || 1, ev = n => Math.max(2, Math.round(n * k / 2) * 2), f = $('format').value, still = /png|jpg/.test(f);
-    const o = { clip, a: still ? at : a, b: still ? at : b, W: still && k === 1 ? clip.width : ev(clip.width), H: still && k === 1 ? clip.height : ev(clip.height), format: f, quality: $('bitrate').value, audio: $('audio').checked, length: set.length, phase, settings: { ...set }, range: [...range] };
+    const o = { clip, a: still ? at : a, b: still ? at : b, W: still && k === 1 ? clip.width : ev(clip.width), H: still && k === 1 ? clip.height : ev(clip.height), format: f, quality: $('bitrate').value, audio: $('audio').checked, length: set.length, phase, sec: sec(), settings: { ...set }, range: [...range] };
     if (still && !clip.depths[at]) { clip.depths[at] = single.m; o.temp = true; }
     return run('Exporting', async (sig, p) => { try { const x = await DM.export(o, sig, p); return x ? `Saved ${x.name} (${(x.size / 1e6).toFixed(1)} MB).` : ''; } finally { if (o.temp && clip.video) { clip.depths[at] = undefined; delete clip.depths[at]; } } });
   };
@@ -262,6 +265,8 @@
   const SIDES = { left: ['fold', 'presets'], right: ['fold-r', 'settings'] };
   const fold = (side, closed) => { const [i, n] = SIDES[side]; root.dataset[side] = closed ? 'closed' : 'open'; $(i).setAttribute('aria-expanded', !closed); $(i).title = `${closed ? 'Show' : 'Hide'} ${n} (H: both)`; try { localStorage.setItem('depthmap-' + side, closed ? 'closed' : 'open'); } catch { } };
   for (const side in SIDES) { let c = false; try { c = localStorage.getItem('depthmap-' + side) === 'closed'; } catch { } fold(side, c); $(SIDES[side][0]).onclick = () => fold(side, root.dataset[side] !== 'closed'); }
+  const foldX = c => { root.dataset.xport = c ? 'closed' : 'open'; $('fold-x').setAttribute('aria-expanded', !c); $('fold-x').title = c ? 'Show export' : 'Hide export'; try { localStorage.setItem('depthmap-xport', c ? 'closed' : 'open'); } catch { } };
+  { let c = false; try { c = localStorage.getItem('depthmap-xport') === 'closed'; } catch { } foldX(c); $('fold-x').onclick = () => foldX(root.dataset.xport !== 'closed'); }
   const LIMIT = { left: [170, 420, '--lw', 'grip-l', 1], right: [300, 620, '--rw', 'grip-r', -1] };
   for (const side in LIMIT) {
     const [min, max, v, id, dir] = LIMIT[side], g = $(id), key = 'depthmap-' + side + '-width', wide = () => (side === 'left' ? $('left') : document.querySelector('aside')).offsetWidth;
