@@ -209,7 +209,7 @@
     say('Opening ' + file.name);
     try {
       const n = await DM.open(file); clip?.close(); clip = n; autoFocus = true; single = cur = done = null; at = a = 0; b = n.frames.length - 1;
-      root.dataset.view = 'work'; DM.intro?.stop();
+      root.dataset.view = 'work'; DM.intro.stop();
       $('name').textContent = file.name; $('info').textContent = `${n.width} × ${n.height}` + (n.video ? ` · ${+n.fps.toFixed(3)} fps · ${n.frames.length} frames` : '');
       spot = 0; run1 = true; bar(); $('q-video').hidden = !n.video; $('q-photo').hidden = n.video;  $('audio-row').hidden = !n.audio; formats(true); sizes(); fit(); state(); say('Estimating depth'); await show(0);
     } catch (e) { fail(e); }
@@ -321,7 +321,7 @@
   new ResizeObserver(() => { if (fit() && !playing && !job) show(at); else if (clip) draw(); }).observe($('stage'));
 
   sync();
-  const boot = $('boot'), booted = DM.engine.boot((t, p) => { boot.textContent = p < 1 ? `${t} ${Math.round(p * 100)}%` : t; }).then(() => { r = new DM.Renderer(DM.engine.device, view); ready = true; boot.textContent = 'Ready'; $('gpu').textContent = 'Running on ' + DM.engine.gpu; }, e => { boot.textContent = 'The depth model could not start'; fail(e); });
+  const boot = $('boot'), booted = DM.intro.ready.then(() => DM.engine.boot((t, p) => { boot.textContent = p < 1 ? `${t} ${Math.round(p * 100)}%` : t; })).then(() => { r = new DM.Renderer(DM.engine.device, view); ready = true; boot.textContent = 'Ready'; $('gpu').textContent = 'Running on ' + DM.engine.gpu; }, e => { boot.textContent = 'The depth model could not start'; fail(e); });
   DM.engine.onlost = m => { ready = false; job?.abort(); fail(new Error('The graphics card stopped responding. Reload the page and choose a lower quality. ' + (m || ''))); };
   Object.assign(DM, { ui: { load, show, analyse, save, booted, get state() { return { clip, at, a, b, range, done, job, cur, set, ready, layers, act }; }, set: o => { Object.assign(set, o); sync(); } } });
 }

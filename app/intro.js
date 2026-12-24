@@ -1,22 +1,28 @@
 'use strict';
-// Start screen: a real depth map of a small ray-marched colonnade (white = near, black = far).
+// Start screen: a 10 s loop that was rendered with this app's own effects. It is a video, so it keeps playing smoothly while the
+// depth model loads. The name of the effect on screen follows the video's clock.
 {
-  const c = document.getElementById('intro'), g = c.getContext('webgl2', { antialias: false });
-  let on = !!g, raf = 0;
-  DM.intro = { stop() { on = false; cancelAnimationFrame(raf); c.remove(); } };
-  if (g) {
-    const sh = (t, s) => { const x = g.createShader(t); g.shaderSource(x, '#version 300 es\nprecision highp float;' + s); g.compileShader(x); g.attachShader(p, x); }, p = g.createProgram();
-    sh(g.VERTEX_SHADER, 'void main(){gl_Position=vec4(float(gl_VertexID&1)*4.-1.,float(gl_VertexID>>1)*4.-1.,0,1);}');
-    sh(g.FRAGMENT_SHADER, `uniform vec2 s; uniform float t; out vec4 o;
-      float m(vec3 p){ vec3 q=vec3(abs(p.x)-2.3,p.y,mod(p.z,3.4)-1.7); float a=length(q.xz)-.34-.05*smoothstep(.0,.0,q.y);
-        a=min(a,max(abs(q.x)-.5,max(abs(q.z)-.5,abs(p.y+1.25)-.16))); a=min(a,max(abs(q.x)-.5,max(abs(q.z)-.5,abs(p.y-1.5)-.14)));
-        float v=max(1.15-length(vec2(q.x*0.+abs(q.z)-1.7,p.y-1.6)),max(abs(q.x)-.42,1.6-p.y)); a=min(a,v);
-        a=min(a,4.4-abs(p.x)); return min(a,min(p.y+1.4,2.9-p.y)); }
-      void main(){ vec2 u=(gl_FragCoord.xy*2.-s)/s.y; vec3 r=vec3(sin(t*.11)*.5,.05+sin(t*.17)*.12,t*.55),d=normalize(vec3(u.x+sin(t*.09)*.22,u.y*.95,1.5)); float z=0.;
-        for(int i=0;i<90;i++){ float h=m(r+d*z); if(h<.002*z||z>45.)break; z+=h*.9; }
-        float v=clamp((1./(z*d.z)-.02)*1.9,0.,1.); v=pow(v,.75); o=vec4(vec3(v)+(fract(52.98*fract(dot(gl_FragCoord.xy,vec2(.0671,.00584))))-.5)/255.,1); }`);
-    g.linkProgram(p); g.useProgram(p); const still = matchMedia('(prefers-reduced-motion: reduce)').matches, U = n => g.getUniformLocation(p, n); let last = 0;
-    const tick = n => { if (!on) return; if (n - last > 30) { last = n; const k = Math.min(1, 1100 / c.clientWidth); c.width = c.clientWidth * k; c.height = c.clientHeight * k; g.viewport(0, 0, c.width, c.height); g.uniform2f(U('s'), c.width, c.height); g.uniform1f(U('t'), still ? 4 : 4 + n / 1000); g.drawArrays(g.TRIANGLES, 0, 3); } if (!still) raf = requestAnimationFrame(tick); };
-    raf = requestAnimationFrame(tick); if (still) addEventListener('resize', () => { last = 0; tick(1e9); });
-  }
+  const v = document.getElementById('intro'), box = document.getElementById('fx'), LENGTH = 10;
+  // [name, second at which it takes over]
+  const SHOW = [['Depth map', .71], ['Colour flow', 1.74], ['Depth scan', 2.88], ['Light waves', 4.05], ['Blur', 5.05], ['Fog', 6.17], ['Fog chiller', 7.2], ['Relight', 8.3], ['', 9.54]];
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches, F = .16;
+  const names = still ? [] : SHOW.slice(0, -1).map(([name, from], i) => {
+    const e = document.createElement('span'), to = SHOW[i + 1][1], at = t => Math.min(1, Math.max(0, t / LENGTH)); e.textContent = name; box.append(e);
+    const a = e.animate([{ opacity: 0, offset: 0 }, { opacity: 0, offset: at(from - F) }, { opacity: 1, offset: at(from + F) }, { opacity: 1, offset: at(to - F) }, { opacity: 0, offset: at(to + F) }, { opacity: 0, offset: 1 }], { duration: LENGTH * 1000, iterations: Infinity });
+    a.pause(); return a;
+  });
+  const sync = () => { const t = v.currentTime * 1000; for (const a of names) { if (Math.abs((a.currentTime ?? 0) % (LENGTH * 1000) - t) > 60) a.currentTime = t; if (v.paused || v.readyState < 3) a.pause(); else if (a.playState !== 'running') a.play(); } };
+  for (const e of ['playing', 'waiting', 'pause', 'seeked']) v.addEventListener(e, sync);
+  const timer = setInterval(sync, 500), wait = ms => new Promise(ok => setTimeout(ok, ms));
+  // Capture, because a missing file reports its error on <source>.
+  const event = name => new Promise(ok => v.addEventListener(name, ok, { once: true, capture: true }));
+  // Painting the page for the first time and waking the graphics card stop all drawing for up to a second. It is over when a request
+  // for the card is answered at once. Until then the still picture shows, which is the film's first frame.
+  const calm = async () => { for (let i = 0; i < 20; i++) { const t = performance.now(); await navigator.gpu?.requestAdapter(); if (performance.now() - t < 15) return; } };
+  const film = still ? null : Promise.race([v.readyState > 3 || event('canplaythrough'), event('error'), wait(6000)]).then(calm).then(() => v.play()).catch(() => { });
+  DM.intro = {
+    /** Settles once the loop plays, so loading the much larger model does not starve it. Never waits long. */
+    ready: Promise.race([film, wait(2500)]),
+    stop() { clearInterval(timer); for (const a of names) a.cancel(); v.pause(); v.replaceChildren(); v.removeAttribute('src'); v.load(); v.remove(); box.remove(); },
+  };
 }
