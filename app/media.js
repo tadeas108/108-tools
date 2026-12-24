@@ -96,43 +96,45 @@ DM.chiller = s => s.mode === 'fog' && s.fogKind === 'ground';
 DM.moving = s => s.wave || DM.chiller(s) && s.flow > 0;
 DM.isGrey = s => s.mode === 'depth' && s.palette === 'grey' && !(s.wave && s.waveOver);
 
+DM.greyOnly = L => L.length === 1 && L[0].op === 1 && !L[0].blend && DM.isGrey(L[0].s);
+
 /** Photo -> animation. Whole number of passes, so the clip loops without a jump. The timeline uses the same numbers. */
 DM.photoTurns = s => Math.max(1, Math.round(s.waveSpeed * s.length));
 DM.photoPhase = (s, k, n) => s.timing === 'once' ? Math.min(1, k / (n - 1)) : k / n * DM.photoTurns(s);
 async function* loop(o) {
   const n = Math.round(o.length * 30);
-  for (let k = 0; k < n; k++) yield [k, null, DM.photoPhase(o.settings, k, n)];
+  for (let k = 0; k < n; k++) yield [k, null, k];
 }
 
-/** o: {clip, a, b, W, H, format, quality, audio, settings, range:[lo,hi]} -> {name, size} or null if cancelled in the dialog */
+/** o: {clip, a, b, W, H, format, quality, audio, layers:[{s, op, blend, phase}] bottom to top, range:[lo,hi]} -> {name, size} or null if cancelled in the dialog */
 DM.export = async (o, signal, progress) => {
-  const { clip, a, b, W, H, format, settings: s } = o, M = Mediabunny, grey = DM.isGrey(s), moving = !clip.video;
+  const { clip, a, b, W, H, format, layers } = o, M = Mediabunny, grey = DM.greyOnly(layers), moving = !clip.video;
   const type = { mp4: 'video/mp4', mov: 'video/quicktime', zip: 'application/zip', png16: 'image/png', png8: 'image/png', jpg: 'image/jpeg' }[format], ext = { png16: 'png', png8: 'png' }[format] || format;
-  const tag = { depth: 'depth', blur: 'blur', fog: 'fog', light: 'relight' }[s.mode], file = `${clip.name}_${tag}.${ext}`;
+  const tag = layers.length === 1 ? { depth: 'depth', blur: 'blur', fog: 'fog', light: 'relight' }[layers[0].s.mode] : 'edit', file = `${clip.name}_${tag}.${ext}`;
   const save = await DM.openSave(file, type); if (!save) return null;
   const dev = DM.engine.device, still = ext === 'png' || ext === 'jpg', view = still || format === 'zip' ? DM.canvas(W, H) : null;
-  const r = new DM.Renderer(dev, view), c = DM.canvas(W, H), set = { ...s, final: true };
-  const picture = async (i, phase, sec = 0) => {
+  const r = new DM.Renderer(dev, view), c = DM.canvas(W, H);
+  const picture = async (i, L, sec = 0) => {
     r.depth(await clip.depth(i), ...o.range);
-    if (grey && (format === 'png16' || format === 'zip')) { r.render(set, 'grey', -1, phase); const q = await r.bytes('be16'); return DM.png16(q.data, W, H, q.stride); }
-    r.render(set, 'canvas', -1, phase, sec, moving ? o.length : 0); return view.convertToBlob({ type: ext === 'jpg' ? 'image/jpeg' : 'image/png', quality: .95 });
+    if (grey && (format === 'png16' || format === 'zip')) { r.fast = false; r.tex.src = r.tex.base; r.render(L[0].s, 'grey', L[0].phase); const q = await r.bytes('be16'); return DM.png16(q.data, W, H, q.stride); }
+    r.stack(L, 'canvas', -1, sec, moving ? o.length : 0, true); return view.convertToBlob({ type: ext === 'jpg' ? 'image/jpeg' : 'image/png', quality: .95 });
   };
   let output, zip, size = 0;
   try {
     if (still) {
-      await clip.still(a, c); r.frame(c); const blob = await picture(a, o.phase, o.sec); size = blob.size;
+      await clip.still(a, c); r.frame(c); const blob = await picture(a, layers, o.sec); size = blob.size;
       if (save.stream) { await save.stream.write(blob); await save.stream.close(); } else await DM.download(file, blob);
       return { name: save.name, size };
     }
     const parts = [], count = moving ? Math.round(o.length * 30) : b - a + 1, t0 = clip.frames[a].t; let done = 0;
-    const secAt = i => clip.frames[i].t - t0, phaseAt = i => DM.phase(s, clip.frames[i].t - t0, clip.frames[b].t - t0 || 1), frames = moving ? loop(o) : clip.samples(a, b);
+    const secAt = i => clip.frames[i].t - t0, stackAt = i => layers.map(l => ({ ...l, phase: moving ? DM.photoPhase(l.s, i, count) : DM.phase(l.s, secAt(i), clip.frames[b].t - t0 || 1) })), frames = moving ? loop(o) : clip.samples(a, b);
     if (moving) { await clip.still(0, c); r.frame(c); }
     if (format === 'zip') {
       zip = new DM.Zip(async x => { size += x.length; if (save.stream) await save.stream.write(x); else parts.push(new Blob([x])); });
       const pad = Math.max(5, String(count).length);
-      for await (const [i, smp, ph] of frames) {
+      for await (const [i, smp] of frames) {
         signal.throwIfAborted(); if (!moving) r.frame(clip.draw(smp, c));
-        await zip.add(`${clip.name}_${tag}_${String(i - a + 1).padStart(pad, '0')}.png`, await picture(moving ? 0 : i, moving ? ph : phaseAt(i), moving ? i / 30 : secAt(i))); progress(++done / count);
+        await zip.add(`${clip.name}_${tag}_${String(i - a + 1).padStart(pad, '0')}.png`, await picture(moving ? 0 : i, stackAt(i), moving ? i / 30 : secAt(i))); progress(++done / count);
       }
       await zip.end(); if (save.stream) await save.stream.close(); else await DM.download(file, new Blob(parts, { type }));
       return { name: save.name, size };
@@ -150,8 +152,8 @@ DM.export = async (o, signal, progress) => {
     const broken = new Promise((_, no) => audio.catch(no)); broken.catch(() => { });        // the muxer would wait forever for a failed sound track
     const cs = { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false }, wait = [];
     const flush = async () => { const [i, p] = wait.shift(), q = await p, f = moving ? { t: t0 + i / 30 } : clip.frames[i], end = moving ? t0 + (i + 1) / 30 : clip.end(i); const v = new M.VideoSample(q.data, { format: 'I420', codedWidth: W, codedHeight: H, layout: q.layout, timestamp: f.t - t0, duration: end - f.t, colorSpace: cs }); try { await Promise.race([video.add(v), broken]); } finally { v.close(); } progress(++done / count); };
-    for await (const [i, smp, ph] of frames) {
-      signal.throwIfAborted(); if (!moving) r.frame(clip.draw(smp, c)); r.depth(await clip.depth(moving ? 0 : i), ...o.range); r.render(set, 'out', -1, moving ? ph : phaseAt(i), moving ? i / 30 : secAt(i), moving ? o.length : 0); wait.push([i, r.bytes('i420')]);
+    for await (const [i, smp] of frames) {
+      signal.throwIfAborted(); if (!moving) r.frame(clip.draw(smp, c)); r.depth(await clip.depth(moving ? 0 : i), ...o.range); r.stack(stackAt(i), 'out', -1, moving ? i / 30 : secAt(i), moving ? o.length : 0, true); wait.push([i, r.bytes('i420')]);
       if (wait.length > 2) await flush();
     }
     while (wait.length) await flush();

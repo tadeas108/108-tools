@@ -18,6 +18,7 @@ On a Windows laptop with two graphics cards Chrome normally uses the slower one.
 - **Depth map:** near and far limits, gamma, invert, isolate one depth, five colour scales
 - **Relight:** darken the scene and send a wave of coloured light through it, from one depth to another
 - **Animate, in every mode:** sweep from one depth to another. Pull focus, roll fog in, or run a light scan through the scene. A speed ramp (Montage, Hero, Bullet, Jump cut, Flash in, Flash out or your own, 0.1x to 10x) decides where it rushes and where it lingers. Photos export as looping video
+- **Layers:** stack several effects, each with its own settings, animation, opacity and blend mode
 - **Presets:** one list of ready-made looks and your own, each marked with its effect, which you can export to a file and import elsewhere
 - **Blur:** lens blur with a focus point you click
 - **Fog:** fog that thickens with distance, or a fog chiller: cold fog that lies on the ground and flows around things

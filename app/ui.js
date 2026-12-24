@@ -19,8 +19,19 @@
     all: [['edge', 'Snap to edges', 0, 100, 1, '%'], ['smooth', 'Soften', 0, 100, 1, '%']],
   };
   let set = { ...DEF }; try { Object.assign(set, JSON.parse(localStorage.getItem('depthmap2') || '{}')); } catch { }
-  let clip = null, at = 0, a = 0, b = 0, single = null, range = [0, 1], done = null, job = null, playing = false, split = .5, compare = false, r = null, cur = null, dirty = false, ready = false, autoFocus = true, waiting = null, phase = 0, beat = 0, moveTo = null, run1 = true, spot = 0;
+  let clip = null, at = 0, a = 0, b = 0, single = null, range = [0, 1], done = null, job = null, playing = false, split = .5, compare = false, r = null, cur = null, dirty = false, ready = false, autoFocus = true, waiting = null, phase = 0, beat = 0, moveTo = null, run1 = true, spot = 0, live = 0;
   const src = DM.canvas(2, 2);
+
+  // ---- layers, bottom first. `set` is always the settings object of the active one.
+  const newLayer = (s, o = {}) => ({ s, on: true, op: 100, blend: 0, name: '', ...o });
+  let layers = [newLayer(set)], act = 0;
+  try {
+    const q = JSON.parse(localStorage.getItem('depthmap-layers') || 'null'), L = (Array.isArray(q?.list) ? q.list : []).slice(0, 8).filter(l => l?.s && ['depth', 'blur', 'fog', 'light'].includes(l.s.mode));
+    if (L.length) { layers = L.map(l => newLayer(Object.fromEntries(Object.entries(DEF).map(([k, d]) => [k, typeof l.s[k] === typeof d ? l.s[k] : d])), { on: l.on !== false, op: Math.min(100, Math.max(0, +l.op || 0)), blend: [0, 1, 2].includes(l.blend) ? l.blend : 0, name: String(l.name || '').slice(0, 40) })); act = Math.min(L.length - 1, Math.max(0, q.act | 0)); set = layers[act].s; }
+  } catch { }
+  const phaseOf = s => !clip ? 0 : !clip.video ? DM.photoPhase(s, spot * 30, total()) : playing ? DM.phase(s, live, clip.frames[b].t - clip.frames[a].t || 1) : s.timing === 'once' ? live / span() % 1 : live * s.waveSpeed;
+  const shownLayers = () => layers.filter(l => l.on).map(l => ({ s: l.s, op: l.op / 100, blend: l.blend, phase: phaseOf(l.s) })), moving = () => layers.some(l => l.on && DM.moving(l.s));
+  const show1 = () => { phase = phaseOf(set); r.stack(shownLayers(), 'canvas', compare ? split : -1, sec(), clip.video ? 0 : set.length); };
 
   // ---- settings
   const row = ([k, label, min, max, step, unit, needs]) => min?.constructor === Object
@@ -53,7 +64,31 @@
       set = { ...set, ...v, rampEdit: edit }; beat0 = -1; sync();
     },
   });
+  const label = s => ({ depth: 'Depth map', blur: 'Blur', fog: s.fogKind === 'ground' ? 'Fog chiller' : 'Fog', light: 'Relight' })[s.mode];
+  const pickLayer = i => { layers[act].s = set; act = i; set = layers[i].s; beat0 = -1; sync(); };
+  function drawLayers() {
+    const box = $('layers'); if (box.querySelector('input')) return; box.textContent = '';
+    for (let i = layers.length - 1; i >= 0; i--) {
+      const l = layers[i], w = document.createElement('div'), eye = document.createElement('button'), n = document.createElement('button'); eye.type = n.type = 'button'; w.className = 'layer'; w.draggable = true; w.classList.toggle('off', !l.on);
+      eye.className = 'eye'; eye.setAttribute('aria-pressed', l.on); eye.setAttribute('aria-label', `${l.on ? 'Hide' : 'Show'} ${l.name || label(l.s)}`); eye.title = l.on ? 'Hide layer' : 'Show layer'; eye.innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5z"/><circle cx="10" cy="10" r="2.4"/></svg>';
+      eye.onclick = () => { l.on = !l.on; sync(); };
+      const t = document.createElement('span'); t.textContent = l.name || label(l.s); n.append(t); if (l.name) { const m = document.createElement('small'); m.textContent = `(${label(l.s).toLowerCase()})`; n.append(m); }
+      n.className = 'lname'; n.setAttribute('aria-pressed', i === act); n.title = 'Double-click to rename'; n.onclick = () => { if (i !== act) pickLayer(i); };
+      n.ondblclick = () => { const e = document.createElement('input'); e.type = 'text'; e.maxLength = 40; e.value = l.name || label(l.s); e.setAttribute('aria-label', 'Layer name'); let open = true; const end = ok => { if (!open) return; open = false; const v = e.value.trim(); if (ok) l.name = v === label(l.s) ? '' : v; e.remove(); sync(); }; e.onkeydown = k => { if (k.key === 'Enter') end(true); else if (k.key === 'Escape') end(false); }; e.onblur = () => end(true); w.draggable = false; n.replaceWith(e); e.focus(); e.select(); };
+      w.ondragstart = e => { e.dataTransfer.setData('text/layer', i); e.dataTransfer.effectAllowed = 'move'; }; w.ondragover = e => { if (e.dataTransfer.types.includes('text/layer')) { e.preventDefault(); w.classList.add('over'); } }; w.ondragleave = () => w.classList.remove('over');
+      w.ondrop = e => { const from = e.dataTransfer.getData('text/layer'); if (from !== '') { e.preventDefault(); e.stopPropagation(); moveLayer(+from, i); } };
+      w.append(eye, n); box.append(w);
+    }
+    const l = layers[act]; $('l-op').value = l.op; $('l-op').style.setProperty('--f', l.op + '%'); $('o-l-op').textContent = l.op + '%'; $('l-blend').value = l.blend; $('l-up').disabled = act === layers.length - 1; $('l-down').disabled = act === 0; $('l-del').disabled = layers.length === 1; $('l-copy').disabled = $('l-add').disabled = layers.length >= 8;
+  }
+  function moveLayer(from, to) { if (from === to || !layers[from] || !layers[to]) return; layers[act].s = set; const cur = layers[act], [l] = layers.splice(from, 1); layers.splice(to, 0, l); act = layers.indexOf(cur); sync(); }
+  const insert = l => { layers[act].s = set; layers.splice(act + 1, 0, l); if (DM.moving(l.s) && clip && !clip.video) moveTo = 'mp4'; pickLayer(act + 1); };
+  $('l-add').onchange = e => { const [mode, kind] = e.target.value.split('-'); e.target.value = ''; if (mode) insert(newLayer({ ...DEF, mode, fogKind: kind || 'air', wave: mode === 'light', length: set.length, focus: set.focus })); };
+  $('l-copy').onclick = () => insert({ ...layers[act], s: structuredClone(set) }); $('l-up').onclick = () => moveLayer(act, act + 1); $('l-down').onclick = () => moveLayer(act, act - 1);
+  $('l-del').onclick = () => { if (layers.length < 2) return; layers.splice(act, 1); act = Math.max(0, act - 1); set = layers[act].s; beat0 = -1; sync(); };
+  $('l-op').oninput = e => { layers[act].op = +e.target.value; sync(); }; $('l-blend').onchange = e => { layers[act].blend = +e.target.value; sync(); };
   function sync() {
+    layers[act].s = set; for (const l of layers) l.s.length = set.length;
     for (const k in DEF) {
       const e = $('s-' + k), o = $('o-' + k); if (!e) continue;
       if (e.type === 'checkbox') e.checked = set[k]; else e.value = set[k];
@@ -64,8 +99,8 @@
     for (const x of document.querySelectorAll('[data-fog]')) x.setAttribute('aria-pressed', x.dataset.fog === (set.fogKind === 'ground' ? 'ground' : 'air'));
     for (const m of ['depth', 'blur', 'fog', 'light']) $('g-' + m).hidden = set.mode !== m;
     for (const x of $('pal').children) x.setAttribute('aria-pressed', x.dataset.p === set.palette);
-    try { localStorage.setItem('depthmap2', JSON.stringify(set)); } catch { }
-    pick(); formats(); draw(); tick(); ramps(); bar(); presets.draw();
+    try { localStorage.setItem('depthmap2', JSON.stringify(set)); localStorage.setItem('depthmap-layers', JSON.stringify({ list: layers, act })); } catch { }
+    pick(); formats(); draw(); tick(); ramps(); bar(); presets.draw(); drawLayers();
   }
   const pickable = () => DM.style(set) === 'move' ? null : set.mode === 'light' ? (set.wave ? null : 'lightAt') : set.mode === 'blur' ? 'focus' : set.mode === 'depth' && set.isolate ? 'target' : null;
   function pick() { const p = pickable(); view.style.cursor = p ? 'crosshair' : ''; $('hint').textContent = p === 'focus' ? 'Click the picture to choose what stays sharp.' : p === 'lightAt' ? 'Click the picture to place the light at that depth.' : p ? 'Click the picture to choose the depth to keep.' : ''; }
@@ -74,7 +109,7 @@
   function draw() { if (!dirty) { dirty = true; requestAnimationFrame(() => { dirty = false; paint(); }); } }
   function paint() {
     if (!r || !cur || !clip) return;
-    r.depth(cur, ...range); r.render(set, 'canvas', compare ? split : -1, phase, sec(), clip.video ? 0 : set.length); hist(); graph();
+    r.depth(cur, ...range); show1(); hist(); graph();
   }
   // Speed ramp editor
   const L = 8, gx = x => L + x * ($('curve').offsetWidth - 2 * L), gy = v => 10 + (1 - v) * ($('curve').offsetHeight - 20); let beat0 = -1;
@@ -110,7 +145,7 @@
   const sec = () => clip.video ? Math.max(0, clip.frames[at].t - clip.frames[a].t) : photo() ? spot : 0;
   const span = () => clip.video ? clip.end(b) - clip.frames[a].t : set.length;
   // Timeline for an animated photo: `spot` is the position in seconds, 30 frames per second like the export.
-  const photo = () => !!clip && !clip.video && DM.moving(set), total = () => Math.round(set.length * 30);
+  const photo = () => !!clip && !clip.video && moving(), total = () => Math.round(set.length * 30);
   function seek(t) { const n = total(); spot = t >= set.length ? t % set.length : Math.max(0, t); phase = DM.photoPhase(set, spot * 30, n); time(); }
   function bar() {
     const p = photo(); $('time').hidden = !(clip?.video || p); for (const i of ['in', 'out']) $(i).hidden = p; $('lengths').hidden = !p; if (!clip) return;
@@ -121,10 +156,10 @@
   const setLength = v => { if (!(v > 0)) return; set.length = Math.min(60, Math.max(1, Math.round(v * 10) / 10)); sync(); };
   /** Live waves while paused or on a photo. During playback the phase follows the video, exactly as in the export. */
   function tick() {
-    if (beat || !DM.moving(set)) return; let last = performance.now();
+    if (beat || !moving()) return; let last = performance.now();
     const step = now => {
-      if (!DM.moving(set)) { beat = 0; phase = 0; draw(); return; }
-      if (cur && r && !playing && !job && waiting === null) { const dt = (now - last) / 1000; if (!clip.video) { if (run1) seek(spot + dt); } else phase = set.timing === 'once' ? (phase % 1 + dt / span()) % 1 : phase + dt * set.waveSpeed; r.render(set, 'canvas', compare ? split : -1, phase, sec(), clip.video ? 0 : set.length); graph(); }
+      if (!moving()) { beat = 0; live = 0; draw(); return; }
+      if (cur && r && !playing && !job && waiting === null) { const dt = (now - last) / 1000; if (!clip.video) { if (run1) seek(spot + dt); } else live += dt; show1(); graph(); }
       last = now; beat = requestAnimationFrame(step);
     };
     beat = requestAnimationFrame(step);
@@ -164,6 +199,7 @@
   function centre() {
     if (!cur) return; const v = []; for (let y = cur.h * .35 | 0; y < cur.h * .65; y += 3) for (let x = cur.w * .42 | 0; x < cur.w * .58; x += 3) v.push(cur.data[y * cur.w + x]);
     v.sort((x, y) => x - y); set.focus = Math.round(Math.min(1, Math.max(0, (cur.lo + v[v.length * .85 | 0] / 65535 * (cur.hi - cur.lo) - range[0]) / Math.max(range[1] - range[0], 1e-9))) * 100);
+    for (const l of layers) l.s.focus = set.focus;
   }
 
   // ---- files
@@ -181,7 +217,7 @@
   }
   const covered = () => done && a >= done[0] && b <= done[1];
   function formats(force) {
-    const f = $('format'), k = clip?.video ? 'v' : 'p', g = DM.isGrey(set), mv = !!clip?.video || DM.moving(set), key = k + g + mv; if (!clip || (f.dataset.k === key && !force)) return; f.dataset.k = key;
+    const f = $('format'), k = clip?.video ? 'v' : 'p', g = DM.greyOnly(shownLayers()), mv = !!clip?.video || moving(), key = k + g + mv; if (!clip || (f.dataset.k === key && !force)) return; f.dataset.k = key;
     const was = f.value, png = g ? ['png16', 'PNG, 16-bit'] : ['png16', 'PNG'], L = mv ? [['mp4', 'MP4 video (H.264)'], ...(DM.hosted ? [] : [['mov', 'MOV video (H.264)']]), ['zip', g ? 'PNG sequence, 16-bit (ZIP)' : 'PNG sequence (ZIP)'], [png[0], (clip.video ? 'This frame: ' : 'Still picture: ') + png[1]]] : [png, ...(g ? [['png8', 'PNG, 8-bit']] : []), ['jpg', 'JPEG']];
     f.innerHTML = L.map(([v, t]) => `<option value="${v}">${t}</option>`).join(''); const w = moveTo || was; moveTo = null; if (L.some(x => x[0] === w)) f.value = w; if (r) state(); $('q-row').hidden = !/mp4|mov/.test(f.value);
   }
@@ -205,7 +241,7 @@
   });
   const save = () => {
     const k = +$('size').value / Math.min(clip.width, clip.height) || 1, ev = n => Math.max(2, Math.round(n * k / 2) * 2), f = $('format').value, still = /png|jpg/.test(f);
-    const o = { clip, a: still ? at : a, b: still ? at : b, W: still && k === 1 ? clip.width : ev(clip.width), H: still && k === 1 ? clip.height : ev(clip.height), format: f, quality: $('bitrate').value, audio: $('audio').checked, length: set.length, phase, sec: sec(), settings: { ...set }, range: [...range] };
+    const o = { clip, a: still ? at : a, b: still ? at : b, W: still && k === 1 ? clip.width : ev(clip.width), H: still && k === 1 ? clip.height : ev(clip.height), format: f, quality: $('bitrate').value, audio: $('audio').checked, length: set.length, sec: sec(), layers: shownLayers().map(l => ({ ...l, s: structuredClone(l.s) })), range: [...range] };
     if (still && !clip.depths[at]) { clip.depths[at] = single.m; o.temp = true; }
     return run('Exporting', async (sig, p) => { try { const x = await DM.export(o, sig, p); return x ? `Saved ${x.name} (${(x.size / 1e6).toFixed(1)} MB).` : ''; } finally { if (o.temp && clip.video) { clip.depths[at] = undefined; delete clip.depths[at]; } } });
   };
@@ -217,7 +253,7 @@
   function time() {
     if (photo()) {
       const s = $('scrub'), f = Math.min(total() - 1, Math.floor(spot * 30)), n = DM.photoTurns(set); s.value = f; s.style.setProperty('--a', '0%'); s.style.setProperty('--b', '100%'); s.style.setProperty('--s', 100 / set.length + '%'); s.classList.add('done');
-      $('clock').textContent = `${spot.toFixed(2)} s of ${set.length} s`; $('sel').textContent = set.timing === 'once' ? '1 pass' : `${n} ${n > 1 ? 'passes' : 'pass'}`; return;
+      $('clock').textContent = `${spot.toFixed(2)} s of ${set.length} s`; $('sel').textContent = !DM.moving(set) ? '' : set.timing === 'once' ? '1 pass' : `${n} ${n > 1 ? 'passes' : 'pass'}`; return;
     }
     if (!clip?.video) return; const s = $('scrub'), n = clip.frames.length - 1 || 1, t = x => { const v = clip.frames[x].t; return `${Math.floor(v / 60)}:${(v % 60).toFixed(2).padStart(5, '0')}`; };
     s.value = at; s.style.setProperty('--a', a / n * 100 + '%'); s.style.setProperty('--b', b / n * 100 + '%'); s.classList.toggle('done', !!covered()); $('clock').textContent = `${t(at)} · frame ${at + 1} of ${clip.frames.length}`; $('sel').textContent = a || b < clip.frames.length - 1 ? `Using frames ${a + 1} to ${b + 1}` : 'Using the whole clip';
@@ -235,7 +271,7 @@
           if (playing !== me) break; const due = t0 + (c.frames[i].t - base) * 1000, late = performance.now() - due;
           if (late > 60 && i < b) continue; c.draw(s, src); const d = await c.depth(i); if (playing !== me) break;
           if (late < 0) await new Promise(q => setTimeout(q, due - performance.now())); await new Promise(requestAnimationFrame); if (playing !== me) break;
-          at = i; cur = d; phase = DM.phase(set, c.frames[i].t - c.frames[a].t, c.frames[b].t - c.frames[a].t || 1); r.frame(src); paint(); time();
+          at = i; cur = d; live = c.frames[i].t - c.frames[a].t; r.frame(src); paint(); time();
         }
         if (playing === me) at = a;
       }
@@ -267,6 +303,8 @@
   for (const side in SIDES) { let c = false; try { c = localStorage.getItem('depthmap-' + side) === 'closed'; } catch { } fold(side, c); $(SIDES[side][0]).onclick = () => fold(side, root.dataset[side] !== 'closed'); }
   const foldX = c => { root.dataset.xport = c ? 'closed' : 'open'; $('fold-x').setAttribute('aria-expanded', !c); $('fold-x').title = c ? 'Show export' : 'Hide export'; try { localStorage.setItem('depthmap-xport', c ? 'closed' : 'open'); } catch { } };
   { let c = false; try { c = localStorage.getItem('depthmap-xport') === 'closed'; } catch { } foldX(c); $('fold-x').onclick = () => foldX(root.dataset.xport !== 'closed'); }
+  const foldY = c => { root.dataset.layers = c ? 'closed' : 'open'; $('fold-y').setAttribute('aria-expanded', !c); $('fold-y').title = c ? 'Show layers' : 'Hide layers'; try { localStorage.setItem('depthmap-layers-fold', c ? 'closed' : 'open'); } catch { } };
+  { let c = false; try { c = localStorage.getItem('depthmap-layers-fold') === 'closed'; } catch { } foldY(c); $('fold-y').onclick = () => foldY(root.dataset.layers !== 'closed'); }
   const LIMIT = { left: [170, 420, '--lw', 'grip-l', 1], right: [300, 620, '--rw', 'grip-r', -1] };
   for (const side in LIMIT) {
     const [min, max, v, id, dir] = LIMIT[side], g = $(id), key = 'depthmap-' + side + '-width', wide = () => (side === 'left' ? $('left') : document.querySelector('aside')).offsetWidth;
@@ -285,5 +323,5 @@
   sync();
   const boot = $('boot'), booted = DM.engine.boot((t, p) => { boot.textContent = p < 1 ? `${t} ${Math.round(p * 100)}%` : t; }).then(() => { r = new DM.Renderer(DM.engine.device, view); ready = true; boot.textContent = 'Ready'; $('gpu').textContent = 'Running on ' + DM.engine.gpu; }, e => { boot.textContent = 'The depth model could not start'; fail(e); });
   DM.engine.onlost = m => { ready = false; job?.abort(); fail(new Error('The graphics card stopped responding. Reload the page and choose a lower quality. ' + (m || ''))); };
-  Object.assign(DM, { ui: { load, show, analyse, save, booted, get state() { return { clip, at, a, b, range, done, job, cur, set, ready }; }, set: o => { Object.assign(set, o); sync(); } } });
+  Object.assign(DM, { ui: { load, show, analyse, save, booted, get state() { return { clip, at, a, b, range, done, job, cur, set, ready, layers, act }; }, set: o => { Object.assign(set, o); sync(); } } });
 }

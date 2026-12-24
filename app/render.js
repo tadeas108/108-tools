@@ -66,7 +66,7 @@ DM.Renderer = class {
   }
   frame(canvas) {
     this.W = canvas.width; this.H = canvas.height;
-    this.dev.queue.copyExternalImageToTexture({ source: canvas }, { texture: this.make('src', this.W, this.H, 'rgba8unorm') }, [this.W, this.H]);
+    this.dev.queue.copyExternalImageToTexture({ source: canvas }, { texture: this.make('base', this.W, this.H, 'rgba8unorm') }, [this.W, this.H]);
   }
   /** `d` = {data:Uint16Array, w, h, lo, hi}; min/max = range of the whole clip. */
   depth(d, min, max) {
@@ -75,32 +75,47 @@ DM.Renderer = class {
     const r = Math.max(max - min, 1e-9); this.scale = (d.hi - d.lo) / 65535 / r; this.bias = (d.lo - min) / r;
     const g = d.plane; this.plane = g ? [g[0] / r, g[1] / r, (g[2] - min) / r] : [0, 1, 0];
   }
-  pass(enc, entry, target, format, binds) {
+  pass(enc, entry, target, format, binds, swap = {}) {
     const p = this.pipes[entry + format] ??= this.dev.createRenderPipeline({ layout: 'auto', vertex: { module: this.mod, entryPoint: 'vs' }, fragment: { module: this.mod, entryPoint: entry, targets: [].concat(format).map(format => ({ format })) } });
     const t = this.tex, res = { 0: { buffer: this.uni }, 1: this.smp }, names = { 2: 'src', 3: 'dep', 4: 'guide', 5: 'd', 6: 'd2', 7: 'half', 8: 'far', 9: 'near', 10: 'pal', 14: 'amb' };
-    const g = this.dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: binds.map(b => ({ binding: b, resource: res[b] || t[names[b]].createView() })) });
+    const g = this.dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: binds.map(b => ({ binding: b, resource: res[b] || t[swap[b] || names[b]].createView() })) });
     const q = enc.beginRenderPass({ colorAttachments: [].concat(target).map(view => ({ view: view.createView?.() ?? view, loadOp: 'clear', storeOp: 'store' })) });
     q.setPipeline(p); q.setBindGroup(0, g); q.draw(3); q.end();
   }
-  /** s = settings; target: 'canvas' | 'out' (rgba16float) | 'grey' (r32float) */
-  render(s, target = 'canvas', split = -1, phase = 0, sec = 0, loop = 0) {
+  /**
+   * Layers bottom to top: { s: settings, phase, op: 0..1, blend: 0 normal, 1 screen, 2 multiply }. Each effect works on the result
+   * of the layers below it; depth and edges always come from the original picture. target: 'canvas' | 'out'
+   */
+  stack(L, target = 'canvas', split = -1, sec = 0, loop = 0, final = false) {
+    const { W, H } = this, T = this.tex; this.fast = !final; let input = T.base;
+    L.forEach((l, i) => { T.src = input; this.render(l.s, 'out', l.phase, sec, loop); const next = this.make('p' + (i & 1), W, H, 'rgba16float'); this.mix('blend', next, 'rgba16float', [l.op, l.blend, 0, 0], input, T.out); input = next; });
+    const canvas = target === 'canvas'; this.mix('show', canvas ? this.ctx.getCurrentTexture() : this.make('out', W, H, 'rgba16float'), canvas ? this.format : 'rgba16float', [0, 0, split, +canvas], T.base, input);
+  }
+  mix(entry, target, format, v, a, b) {
+    const { dev } = this; this.mixUni ??= dev.createBuffer({ size: 16, usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST }); dev.queue.writeBuffer(this.mixUni, 0, new Float32Array(v));
+    const p = this.pipes[entry + format] ??= dev.createRenderPipeline({ layout: 'auto', vertex: { module: this.mod, entryPoint: 'vs' }, fragment: { module: this.mod, entryPoint: entry, targets: [{ format }] } });
+    const e = dev.createCommandEncoder(), q = e.beginRenderPass({ colorAttachments: [{ view: target.createView(), loadOp: 'clear', storeOp: 'store' }] });
+    q.setPipeline(p); q.setBindGroup(0, dev.createBindGroup({ layout: p.getBindGroupLayout(0), entries: [{ binding: 15, resource: { buffer: this.mixUni } }, { binding: 2, resource: a.createView() }, { binding: 11, resource: b.createView() }] })); q.draw(3); q.end(); dev.queue.submit([e.finish()]);
+  }
+  /** One effect on tex.src. target: 'out' (rgba16float) | 'grey' (r32float) */
+  render(s, target = 'out', phase = 0, sec = 0, loop = 0) {
     const { W, H, dev } = this, blur = s.mode === 'blur', lin = c => c <= .04045 ? c / 12.92 : ((c + .055) / 1.055) ** 2.4;
     const smooth = s.smooth / 100 * .02 * H, fog = [1, 3, 5].map(i => lin(parseInt(s.fogColor.slice(i, i + 2), 16) / 255));
     const [near, far] = DM.limits(s), scan = DM.scan(s, phase), lamp = DM.lamp(s, phase), style = DM.style(s), at = style === 'move' ? DM.moved(s, phase) : null;
     const focus = at !== null && blur ? at : s.focus / 100, z = at === null ? 0 : 1 / (1 / s.sceneDepth + at * (1 - 1 / s.sceneDepth)), fogStart = at !== null && s.mode === 'fog' ? Math.min(.97, (z - 1) / (s.sceneDepth - 1)) : s.fogStart / 100;
     dev.queue.writeBuffer(this.uni, 0, new Float32Array([W, H, this.w, this.h, this.scale, this.bias, near, far, 1 / s.gamma, +s.invert, +s.isolate, s.target / 100,
-      s.range / 100, s.soft / 100, s.edge / 100, { depth: 0, blur: 1, fog: 2, light: 3 }[s.mode], DM.palettes[s.palette], split, target === 'canvas' ? 1 : 0, focus,
-      s.focusRange / 100, s.amount / 100 * .09 * H, .045 * H, target === 'canvas' && !s.final ? 110 : 260, s.fog / 100 * 6, fogStart, s.sceneDepth, smooth, ...fog, 0,
+      s.range / 100, s.soft / 100, s.edge / 100, { depth: 0, blur: 1, fog: 2, light: 3 }[s.mode], DM.palettes[s.palette], -1, 0, focus,
+      s.focusRange / 100, s.amount / 100 * .09 * H, .045 * H, this.fast ? 110 : 260, s.fog / 100 * 6, fogStart, s.sceneDepth, smooth, ...fog, 0,
       style && style !== 'move' && style !== 'relight' ? s.waveForce / 100 : 0, s.waveCount, DM.turn(s, phase) * (s.waveDir === 'near' ? -1 : 1), 1 + (s.waveSharp / 100) ** 2 * 40, { light: 0, flow: 1, scan: 2 }[style] ?? 0, +s.waveOver, scan.dir, +s.scanLines,
       scan.head, scan.trail, scan.w, 0, 0, 0, scan.from, scan.len,
       ...[1, 3, 5].map(i => lin(parseInt(s.lightColor.slice(i, i + 2), 16) / 255)), lamp[0], .02 + (s.lightWidth / 100) ** 1.5 * .8, s.lightGain / 100 * lamp[1], s.ambient / 100, s.shape / 100, s.lightTint / 100, 0, 0, 0, 0, 0, 0, 0,
       this.plane[0], this.plane[1], this.plane[2] + s.groundLevel / 100, s.fog / 100, s.chillHeight / 100, .05 + s.chillSize / 100 * .7, sec * (s.flow / 100) ** 1.5 * 1.6, loop * (s.flow / 100) ** 1.5 * 1.6,
-      ...({ left: [-1, 0], right: [1, 0], near: [0, -1], far: [0, 1] }[s.flowDir] || [0, -1]), at === null || s.mode !== 'fog' ? 2 : at, target === 'canvas' && !s.final ? 22 : 40, s.takeLight / 100, 0, 0, 0, 0, 0, 0, 0]));
+      ...({ left: [-1, 0], right: [1, 0], near: [0, -1], far: [0, 1] }[s.flowDir] || [0, -1]), at === null || s.mode !== 'fog' ? 2 : at, this.fast ? 22 : 40, s.takeLight / 100, 0, 0, 0, 0, 0, 0, 0]));
     this.make('guide', this.w, this.h, 'rgba8unorm'); this.make('d', W, H, 'r32float');
     const e = dev.createCommandEncoder(), T = this.tex;
-    this.pass(e, 'guide', T.guide, 'rgba8unorm', [0, 1, 2]);
+    this.pass(e, 'guide', T.guide, 'rgba8unorm', [0, 1, 2], { 2: 'base' });
     if (DM.chiller(s)) { const k = 16 / Math.min(W, H); this.make('amb', Math.round(W * k), Math.round(H * k), 'rgba16float'); this.pass(e, 'ambient', T.amb, 'rgba16float', [0, 1, 2]); }
-    this.pass(e, 'refine', T.d, 'r32float', [0, 2, 3, 4]);
+    this.pass(e, 'refine', T.d, 'r32float', [0, 2, 3, 4], { 2: 'base' });
     if (smooth > .3) { this.make('d2', W, H, 'r32float'); this.pass(e, 'smoothX', T.d2, 'r32float', [0, 5]); this.pass(e, 'smoothY', T.d, 'r32float', [0, 6]); }
     if (blur) {
       const hw = Math.ceil(W / 2), hh = Math.ceil(H / 2);
@@ -108,9 +123,9 @@ DM.Renderer = class {
       this.pass(e, 'halve', T.half, 'rgba16float', [0, 2, 5]);
       this.pass(e, 'gather', [T.far, T.near], ['rgba16float', 'rgba16float'], [0, 7]);
     }
-    const out = target === 'canvas' ? this.ctx.getCurrentTexture() : this.make(target, W, H, target === 'grey' ? 'r32float' : 'rgba16float');
+    const out = this.make(target, W, H, target === 'grey' ? 'r32float' : 'rgba16float');
     if (target === 'grey') this.pass(e, 'grey', out, 'r32float', [0, 5]);
-    else this.pass(e, blur ? 'finalBlur' : s.mode === 'light' ? 'finalLight' : DM.chiller(s) ? 'finalChill' : 'finalPic', out, target === 'canvas' ? this.format : 'rgba16float', blur ? [0, 1, 2, 5, 8, 9] : s.mode === 'light' ? [0, 2, 3, 4, 5] : DM.chiller(s) ? [0, 2, 5, 14] : [0, 2, 5, 10]);
+    else this.pass(e, blur ? 'finalBlur' : s.mode === 'light' ? 'finalLight' : DM.chiller(s) ? 'finalChill' : 'finalPic', out, 'rgba16float', blur ? [0, 1, 2, 5, 8, 9] : s.mode === 'light' ? [0, 2, 3, 4, 5] : DM.chiller(s) ? [0, 2, 5, 14] : [0, 2, 5, 10]);
     dev.queue.submit([e.finish()]);
   }
   /** Pack the last render into bytes: 'i420' (BT.709, video range) or 'be16' (big-endian grey). */
@@ -130,7 +145,7 @@ DM.Renderer = class {
     const data = new Uint8Array(rd.getMappedRange().slice(0)); rd.destroy(); st.destroy();
     return i420 ? { data, layout: [{ offset: 0, stride: y }, { offset: y * H, stride: c }, { offset: y * H + c * H / 2, stride: c }] } : { data, stride: y };
   }
-  destroy() { for (const k in this.tex) this.tex[k].destroy(); this.uni.destroy(); }
+  destroy() { for (const k in this.tex) this.tex[k].destroy(); this.uni.destroy(); this.mixUni?.destroy(); }
 };
 
 DM.wgsl = `
@@ -356,6 +371,19 @@ fn puffs(g:vec2f,h:f32,d:f32,o:f32)->f32 {
     }
   }
   return finish(lit(toSrgb(toLin(o)*T+c),d,vec3f(1.),sc),o,q.xy);
+}
+
+// Layer blending in display values, like image editors do.
+@group(0) @binding(15) var<uniform> mx:vec4f;
+@fragment fn blend(@builtin(position) q:vec4f)->@location(0) vec4f {
+  let a=textureLoad(src,vec2i(q.xy),0).rgb; let b=clamp(textureLoad(inT,vec2i(q.xy),0).rgb,vec3f(0.),vec3f(1.));
+  var r=b; if(mx.y>1.5){ r=a*b; } else if(mx.y>.5){ r=1.-(1.-a)*(1.-b); }
+  return vec4f(mix(a,r,mx.x),1.);
+}
+@fragment fn show(@builtin(position) q:vec4f)->@location(0) vec4f {
+  var r=textureLoad(inT,vec2i(q.xy),0).rgb;
+  if(q.x<mx.z*f32(textureDimensions(src).x)){ r=textureLoad(src,vec2i(q.xy),0).rgb; }
+  return vec4f(r+(noise(q.xy)-.5)/255.*mx.w,1.);
 }
 
 fn px(x:i32,y:i32)->vec3f { return textureLoad(inT,clamp(vec2i(x,y),vec2i(0),vec2i(p.size)-1),0).rgb; }
